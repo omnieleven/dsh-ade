@@ -1,0 +1,49 @@
+# DSH ADE
+
+[English](README.md) · [详细使用指南（英文）](docs/guide.md)
+
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 中使用本机的 **Codex、Claude Code 等 ACP 智能体**。新建会话时选好智能体，由它执行任务，DSH 负责展示对话、执行过程和授权请求。
+
+![在新会话中选择智能体](docs/picker-preview.png)
+
+## 安装
+
+当前版本适配 **DSH 0.3.0-rc.2**，已在 macOS 和 Node.js 24.18 环境验证。其他系统及 DSH 版本尚未验证。
+
+1. 安装并登录支持 [ACP](https://agentclientprotocol.com/) 的智能体。部分智能体还需要单独安装适配器，例如 [`codex-acp`](https://www.npmjs.com/package/@agentclientprotocol/codex-acp) 或 [`claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp)。
+2. 将 [`dsh-ade-0.17.0.tgz`](https://github.com/omnieleven/dsh-ade/releases/download/v0.17.0/dsh-ade-0.17.0.tgz) 下载到「下载」文件夹，保留压缩包，完全退出 DeepSeek Harness。
+3. 确认终端可以使用 `dsh` 命令，执行以下命令后重启应用。
+
+```sh
+dsh plugin --profile desktop add "$HOME/Downloads/dsh-ade-0.17.0.tgz"
+```
+
+如果使用 DSH Web，请先停止服务，将命令中的 `desktop` 换成 `web`，安装后再启动。DSH 会记录安装包的本地路径，建议保留原文件。
+
+## 使用
+
+在「插件 → DSH ADE」确认已启用的智能体。新建会话，打开模式菜单，选择智能体。可用模型、推理档位、权限模式和附件能力取决于对应的适配器。要换智能体，请另开会话。
+
+鼠标悬浮在会话上可以查看当前模式。在侧栏的「视图选项 → 智能体 / 模式」中可筛选会话。
+
+![按智能体或模式筛选会话](docs/filter-preview.png)
+
+插件启动时检查本机可用命令，不会代为安装或登录。安装适配器后请重启 DSH。如果仍然没有显示，可以[指定启动命令](docs/guide.md#configure-agents)。
+
+[查看配置页截图](docs/settings-preview.png)
+
+## 权限与数据
+
+请只使用可信的智能体和工作目录。智能体沿用自己的账号、工具及文件访问权限，模型服务商可能收到输入、附件和分支继承的历史。只有适配器发来请求时，DSH 才能向你询问授权。可在插件设置中调整分支历史共享和工具预览保存方式。
+
+## 卸载
+
+完全退出 DSH 后运行以下命令。卸载插件会保留智能体本身和配置文件。在 DSH 内继续外部会话需要重新安装插件。
+
+```sh
+dsh plugin --profile desktop remove dsh-ade
+```
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。图标素材和智能体目录数据分别遵循 [Lobe Icons 许可](LICENSE-icons) 和 [ACP Registry 许可](LICENSE-registry)。

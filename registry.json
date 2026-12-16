@@ -1,0 +1,313 @@
+{
+  "source": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+  "rows": [
+    [
+      "amp-acp",
+      "Amp",
+      "amp-acp"
+    ],
+    [
+      "antigravity-acp",
+      "Google Antigravity",
+      "antigravity",
+      [
+        "acp",
+        "--process-per-session"
+      ]
+    ],
+    [
+      "auggie",
+      "Auggie CLI",
+      "auggie",
+      [
+        "--acp"
+      ],
+      {
+        "AUGMENT_DISABLE_AUTO_UPDATE": "1"
+      }
+    ],
+    [
+      "autohand",
+      "Autohand Code",
+      "autohand",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "bob",
+      "Bob",
+      "bob",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "claude",
+      "Claude Code",
+      "claude-agent-acp"
+    ],
+    [
+      "cline",
+      "Cline",
+      "cline",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "codebuddy",
+      "CodeBuddy Code",
+      "codebuddy",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "codex",
+      "Codex",
+      "codex-acp"
+    ],
+    [
+      "cortex-code",
+      "Cortex Code",
+      "cortex",
+      [
+        "acp",
+        "serve"
+      ]
+    ],
+    [
+      "corust-agent",
+      "Corust Agent",
+      "corust-agent-acp"
+    ],
+    [
+      "crow-cli",
+      "crow-cli",
+      "crow-cli",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "deepagents",
+      "DeepAgents",
+      "deepagents-acp"
+    ],
+    [
+      "devin",
+      "Devin",
+      "devin",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "dimcode",
+      "DimCode",
+      "dimcode",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "dirac",
+      "Dirac",
+      "dirac",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "factory-droid",
+      "Factory Droid",
+      "droid",
+      [
+        "exec",
+        "--output-format",
+        "acp-daemon"
+      ],
+      {
+        "DROID_DISABLE_AUTO_UPDATE": "true",
+        "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
+      }
+    ],
+    [
+      "gemini",
+      "Gemini CLI",
+      "gemini",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "copilot",
+      "GitHub Copilot",
+      "copilot",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "glm-acp-agent",
+      "GLM Agent",
+      "glm-acp-agent"
+    ],
+    [
+      "goose",
+      "goose",
+      "goose",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "grok",
+      "Grok Build",
+      "grok",
+      [
+        "--no-auto-update",
+        "agent",
+        "stdio"
+      ]
+    ],
+    [
+      "harn",
+      "Harn",
+      "harn",
+      [
+        "serve",
+        "acp"
+      ]
+    ],
+    [
+      "junie",
+      "Junie",
+      "junie",
+      [
+        "--acp=true"
+      ]
+    ],
+    [
+      "kilo",
+      "Kilo",
+      "kilo",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "kimchi",
+      "Kimchi",
+      "kimchi",
+      [
+        "--mode",
+        "acp"
+      ]
+    ],
+    [
+      "kimi-code",
+      "Kimi Code",
+      "kimi",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "kiro",
+      "Kiro CLI",
+      "kiro-cli",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "minimax-code",
+      "MiniMax Code",
+      "code-acp",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "mistral-vibe",
+      "Mistral Vibe",
+      "vibe-acp"
+    ],
+    [
+      "muse-code",
+      "Muse Code",
+      "muse",
+      [
+        "acp"
+      ],
+      {
+        "MUSE_EXPERIMENTAL_ACP": "on"
+      }
+    ],
+    [
+      "nova",
+      "Nova",
+      "nova",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "opencode",
+      "OpenCode",
+      "opencode",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "pi",
+      "Pi",
+      "pi-acp"
+    ],
+    [
+      "qoder",
+      "Qoder CLI",
+      "qoder",
+      [
+        "--acp"
+      ]
+    ],
+    [
+      "qwen-code",
+      "Qwen Code",
+      "qwen",
+      [
+        "--acp",
+        "--experimental-skills"
+      ]
+    ],
+    [
+      "sigit",
+      "siGit Code",
+      "sigit"
+    ],
+    [
+      "stakpak",
+      "Stakpak",
+      "stakpak",
+      [
+        "acp"
+      ]
+    ],
+    [
+      "vtcode",
+      "VT Code",
+      "vtcode",
+      [
+        "acp"
+      ],
+      {
+        "VT_ACP_ENABLED": "1",
+        "VT_ACP_ZED_ENABLED": "1"
+      }
+    ]
+  ]
+}

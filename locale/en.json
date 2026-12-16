@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH ADE",
+    "description": "Run Codex, Claude Code and other local ACP agents in DeepSeek Harness. Choose an agent for each session and manage its models, reasoning and approvals in one place.",
+    "detail": "docs/DETAIL.md"
+  }
+}

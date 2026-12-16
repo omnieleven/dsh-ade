@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH ADE",
+    "description": "在 DeepSeek Harness 中使用本机的 Codex、Claude Code 等 ACP 智能体。为每个会话选择智能体，在同一界面切换模型、调整推理档位并处理授权请求。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

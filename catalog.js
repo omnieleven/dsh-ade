@@ -1,0 +1,102 @@
+import { nativeMenu } from "./records.js";
+import {
+  readFileSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
+import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { providers, withPeer } from "./acp.js";
+import { catalogFile } from "./providers.js";
+
+// ACP exposes thought levels for the selected model. Never apply that answer
+// to the other entries in the model list.
+export function snapshot(peer) {
+  const items = [
+    ...new Map(peer.menu.items.map((m) => [m.id, m])).values(),
+  ].filter((m) => m.id !== "auto");
+  const current = peer.menu.current;
+  const levels = peer.reasoning?.efforts ?? [];
+  const reasoning = { auto: levels };
+  if (current && current !== "auto") reasoning[current] = levels;
+  return {
+    items,
+    reasoning,
+    image: peer.cap?.promptCapabilities?.image === true,
+  };
+}
+
+export function createCatalog(onChange, file = catalogFile) {
+  const rows = Object.create(null);
+  if (existsSync(file))
+    Object.assign(rows, JSON.parse(readFileSync(file, "utf8")));
+  const menus = new Map();
+  const inflight = new Map();
+  const lifetime = new AbortController();
+  function update(provider, items, efforts, model, image) {
+    const previous = rows[provider];
+    const reasoning = { ...previous?.reasoning, [model]: efforts ?? [] };
+    const next = {
+      items: [...new Map(items.map((m) => [m.id, m])).values()].filter(
+        (m) => m.id !== "auto",
+      ),
+      reasoning,
+      image: image ?? previous?.image,
+    };
+    if (
+      !lifetime.signal.aborted &&
+      JSON.stringify(next) !== JSON.stringify(previous)
+    ) {
+      rows[provider] = next;
+      // Cache only model metadata. A read-only profile must still work.
+      const temp = file + "." + randomUUID() + ".tmp";
+      try {
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        writeFileSync(temp, JSON.stringify(rows), { mode: 0o600, flag: "wx" });
+        renameSync(temp, file);
+      } catch {
+        try {
+          rmSync(temp, { force: true });
+        } catch {}
+      }
+      onChange();
+    }
+  }
+  function discover(provider, model, cwd) {
+    if (!Object.hasOwn(providers, provider) || !cwd) return;
+    const key = JSON.stringify([provider, model, cwd]);
+    if (menus.has(key)) return menus.get(key);
+    if (!inflight.has(key)) {
+      const signal = AbortSignal.any([
+        lifetime.signal,
+        AbortSignal.timeout(30000),
+      ]);
+      const request = withPeer(
+        providers[provider],
+        cwd,
+        signal,
+        async (peer) => {
+          await peer.open();
+          await peer.select(model);
+          signal.throwIfAborted();
+          update(
+            provider,
+            peer.menu.items,
+            peer.reasoning?.efforts,
+            model,
+            peer.cap.promptCapabilities?.image === true,
+          );
+          const menu = nativeMenu(peer.mode);
+          menus.set(key, menu);
+          return menu;
+        },
+      ).finally(() => inflight.delete(key));
+      inflight.set(key, request);
+    }
+    return inflight.get(key);
+  }
+  return { rows, update, discover, close: () => lifetime.abort() };
+}

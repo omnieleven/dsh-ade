@@ -1,0 +1,100 @@
+{
+  "name": "dsh-ade",
+  "version": "0.17.0",
+  "type": "module",
+  "main": "./host.js",
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": "0.3.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-permission-presets",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "update:registry": "node scripts/update-registry.js",
+    "doctor": "node scripts/doctor.js",
+    "catalog": "node scripts/catalog.js",
+    "web": "sh scripts/web.sh",
+    "test:web": "node test/web.mjs",
+    "import:paseo": "node scripts/import-paseo.js"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "1.4.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.3"
+  },
+  "exports": {
+    ".": "./host.js",
+    "./package.json": "./package.json",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "description": "Run Codex, Claude Code and other local ACP agents in DeepSeek Harness. Choose an agent for each session and manage its models, reasoning and approvals in one place.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "acp"
+  ],
+  "files": [
+    "acp.js",
+    "LICENSE-icons",
+    "catalog.js",
+    "cli.js",
+    "bridge.js",
+    "delegate.js",
+    "index.js",
+    "im.js",
+    "providers.js",
+    "registry.json",
+    "LICENSE-registry",
+    "presets.js",
+    "cordis.patch.yml",
+    "scripts/catalog.js",
+    "scripts/doctor.js",
+    "client.js",
+    "records.js",
+    "scripts/repair.js",
+    "host.js",
+    "handoff.js",
+    "timeline.js",
+    "refresh.js",
+    "locale",
+    "icon.svg",
+    "DESIGN.md",
+    "README.zh.md",
+    "docs/DETAIL*.md",
+    "docs/picker-preview.png",
+    "docs/filter-preview.png",
+    "docs/settings-preview.png",
+    "docs/guide.md"
+  ],
+  "bin": {
+    "dsh-ade": "./cli.js"
+  },
+  "icon": "./icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omnieleven/dsh-ade.git"
+  },
+  "homepage": "https://github.com/omnieleven/dsh-ade#readme",
+  "bugs": {
+    "url": "https://github.com/omnieleven/dsh-ade/issues"
+  }
+}
