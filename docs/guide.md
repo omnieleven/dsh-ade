@@ -41,14 +41,14 @@ The composer dock displays a context ring when the external agent reports ACP `u
 
 ## Install
 
-Tested with DSH 0.3.0-rc.2 and Node.js 24.9+ on macOS. Install and sign in to your preferred ACP agent first. Install the plugin in a DSH profile with the Web UI, then restart that profile.
+The plugin accepts DSH 0.3.x starting at 0.3.0-rc.1. We tested rc.1, rc.2 and rc.3 on macOS. Install and sign in to your preferred ACP agent first. Install the plugin in a DSH profile with the Web UI, then restart that profile.
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/dsh-ade-0.17.0.tgz
+dsh plugin --profile web add /absolute/path/to/dsh-ade-0.17.1.tgz
 dsh web
 ```
 
-For the desktop profile, quit DeepSeek Harness, run `dsh plugin --profile desktop add /absolute/path/to/dsh-ade-0.17.0.tgz`, then reopen the app.
+For the desktop profile, quit DeepSeek Harness, run `dsh plugin --profile desktop add /absolute/path/to/dsh-ade-0.17.1.tgz`, then reopen the app.
 
 To build the archive from source, run `npm ci` and `npm pack`. For a separate local development profile run `npm run web`. It uses .lab for DSH state and the normal user configuration directory. Set DSH_ADE_HOME for a separate development profile with its own ade directory.
 

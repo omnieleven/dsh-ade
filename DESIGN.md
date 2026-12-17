@@ -73,3 +73,7 @@ shasum -a 256 "$archive"
 ```
 
 Check both localized detail pages and all relative image paths in the archive. Only publish screenshots from an isolated test profile. The optional `node cli.js doctor` probe launches each configured adapter and inspects capabilities without opening a session or sending a prompt.
+
+## DSH compatibility
+
+DSH checks `engines.dsh` with prereleases included. The lower bound is the earliest tested release candidate. The exclusive upper bound `<0.4.0-0` also excludes 0.4 previews. Keep the range open within the tested minor series. Before extending it, run the installation and Web tests against the new host, including approval delivery, session replay and sidebar filtering.

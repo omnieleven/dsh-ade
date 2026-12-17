@@ -1,3 +1,4 @@
+import manifest from "./package.json" with { type: "json" };
 import { modeMenu } from "./bridge.js";
 export { providers } from "./providers.js";
 import { spawn } from "node:child_process";
@@ -160,7 +161,7 @@ export class Peer {
     const hello = await this.rpc.initialize({
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {},
-      clientInfo: { name: "dsh-ade", version: "0.17.0" },
+      clientInfo: { name: manifest.name, version: manifest.version },
     });
     if (hello.protocolVersion !== PROTOCOL_VERSION)
       throw Error("Unsupported ACP version");
