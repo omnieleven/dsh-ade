@@ -1,4 +1,4 @@
-// Install the shipping archive in a fresh DSH profile. No test driver or credentials.
+// Install the shipping archive or npm package in a fresh DSH profile. No test driver or credentials.
 import { execFileSync, spawn } from "node:child_process";
 import {
   mkdirSync,
@@ -13,7 +13,10 @@ import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { once } from "node:events";
-const archive = resolve(process.argv[2]);
+const source =
+  process.argv[2] === "dsh-ade@latest"
+    ? process.argv[2]
+    : resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "ade-install-"));
 const home = join(root, "profile");
 const config = join(root, "ade");
@@ -32,7 +35,7 @@ try {
   mkdirSync(config);
   writeFileSync(env.DSH_ADE_PROVIDERS, "{}");
   dsh("web", "--dump-config");
-  dsh("plugin", "--profile", "web", "add", archive);
+  dsh("plugin", "--profile", "web", "add", source);
   assert(existsSync(installed));
   const manifest = JSON.parse(readFileSync(join(installed, "package.json")));
   for (const lang of ["zh", "en"]) {

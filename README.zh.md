@@ -8,17 +8,18 @@
 
 ## 安装
 
-允许安装的范围为 **DSH 0.3.0-rc.1 起的 0.3.x 系列**。已在 macOS 上验证 0.3.0-rc.1、rc.2 和 rc.3。升级旧版插件时，重复第 2、3 步即可，无需卸载或跳过版本检查。
+允许安装的范围为 **DSH 0.3.0-rc.1 起的 0.3.x 系列**。已在 macOS 上验证 0.3.0-rc.1、rc.2 和 rc.3。
 
 1. 安装并登录支持 [ACP](https://agentclientprotocol.com/) 的智能体。部分智能体还需要单独安装适配器，例如 [`codex-acp`](https://www.npmjs.com/package/@agentclientprotocol/codex-acp) 或 [`claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp)。
-2. 将 [`dsh-ade-0.17.1.tgz`](https://github.com/omnieleven/dsh-ade/releases/download/v0.17.1/dsh-ade-0.17.1.tgz) 下载到「下载」文件夹，保留压缩包，完全退出 DeepSeek Harness。
-3. 确认终端可以使用 `dsh` 命令，执行以下命令后重启应用。
+2. 完全退出 DeepSeek Harness，在终端执行以下命令，然后重新打开应用。
 
 ```sh
-dsh plugin --profile desktop add "$HOME/Downloads/dsh-ade-0.17.1.tgz"
+dsh plugin --profile desktop add dsh-ade@latest
 ```
 
-如果使用 DSH Web，请先停止服务，将命令中的 `desktop` 换成 `web`，安装后再启动。DSH 会记录安装包的本地路径，建议保留原文件。
+更新插件或从本地压缩包切换到 [npm](https://www.npmjs.com/package/dsh-ade) 时，重复第 2 步即可。使用 DSH Web 时，先停止服务，将命令中的 `desktop` 换成 `web`，安装后再启动。
+
+也可以从 [GitHub Releases](https://github.com/omnieleven/dsh-ade/releases) 下载插件的 `.tgz` 文件，将命令中的 `dsh-ade@latest` 换成文件的绝对路径。DSH 会记录该路径，请保留原文件。
 
 ## 使用
 
