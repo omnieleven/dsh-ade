@@ -134,6 +134,10 @@ Agent progress and tool titles are stored as DSH reasoning blocks. The final ans
 Run `npm test` for offline tests and `npm run test:web` for a temporary DSH profile using Chrome and simulated ACP endpoints.
 
 
+## Publishing
+
+Create a GitHub release with a tag matching the package version (for example, `v0.17.3`). The release workflow publishes stable releases to npm and checks the registry integrity against the build. Prereleases run verification only. Avoid publishing the same version manually. After propagation, run `node test/install.mjs dsh-ade@latest` to check installation in a temporary Web profile.
+
 ## Resume and upgrades
 
 Codex ACP can hold the only writer for a thread. ADE releases its Codex process after the turn and loads the same thread on the next prompt. If another client owns it, close the thread there before retrying. The DSH transcript remains readable independently. Opening a bound conversation or returning to the window automatically checks for new agent messages. Only completed exchanges after a verified position appear. Busy or unavailable agents leave the local transcript intact. A background check may briefly start an ACP process but never prompts the model. A cold resume also shows new messages in progress when the previous position is known. Resume-only adapters can continue but cannot replay history. Forking preserves the DSH transcript. The fork starts a separate agent context and does not inherit the parent's mode override.

@@ -48,21 +48,9 @@ jobs:
         run: node scripts/check-package.mjs "$GITHUB_REF_NAME"
       - name: Check for a matching publication on retries
         id: registry
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import { createHash } from "node:crypto";
-          import pkg from "./package.json" with { type: "json" };
-          const { name, version } = pkg;
-          const res = await fetch(`https://registry.npmjs.org/${name}/${version}`);
-          if (res.ok) {
-            const { dist } = await res.json();
-            const bytes = readFileSync(`./${name}-${version}.tgz`);
-            const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
-            if (dist.integrity !== integrity) throw Error("Published tarball differs from release");
-            appendFileSync(process.env.GITHUB_OUTPUT, "published=true\n");
-          } else if (res.status !== 404) throw Error(`Registry returned ${res.status}`);
-          JS
+        run: node scripts/verify-publication.mjs --check
       - name: Publish with npm trusted publishing
         if: steps.registry.outputs.published != 'true'
         run: npm publish ./dsh-ade-*.tgz --access public --tag latest --provenance --ignore-scripts --registry=https://registry.npmjs.org/
+      - name: Verify published integrity
+        run: node scripts/verify-publication.mjs
