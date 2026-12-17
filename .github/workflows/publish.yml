@@ -1,0 +1,50 @@
+name: Verify and publish to npm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+      - run: node scripts/check-package.mjs
+      - run: npm publish ./dsh-ade-*.tgz --access public --dry-run --ignore-scripts
+
+  publish:
+    needs: verify
+    if: github.repository == 'omnieleven/dsh-ade' && github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Validate release tag and package
+        run: node scripts/check-package.mjs "$GITHUB_REF_NAME"
+      - name: Publish with npm trusted publishing
+        run: npm publish ./dsh-ade-*.tgz --access public --tag latest --provenance --ignore-scripts --registry=https://registry.npmjs.org/
