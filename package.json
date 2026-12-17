@@ -1,6 +1,6 @@
 {
   "name": "dsh-ade",
-  "version": "0.17.3",
+  "version": "0.17.4",
   "type": "module",
   "main": "./host.js",
   "engines": {

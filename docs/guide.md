@@ -8,7 +8,7 @@ DSH locks the preset when the first turn starts. Change models within the same a
 
 The new-session mode picker displays monochrome icons for external agents using local SVGs from [Lobe Icons](https://github.com/lobehub/lobe-icons) under the MIT license (LICENSE-icons). Unknown providers use initials. Sidebar rows keep their native appearance and status indicators. Hover over a conversation for the same mode label as its header.
 
-Open **View options** and pick a mode directly in the **Agent / mode** section to filter any grouping. The menu lists modes found in session summaries. Use the × beside the active mode or select **All modes** to reset it. The filter is local to the current sidebar and resets on reload.
+Open **View options** and pick a mode directly in the **Agent / mode** section to filter any grouping. The menu lists current presets used by your sessions, in picker order. All modes keeps historical sessions visible even when their preset is no longer installed. Use the × beside the active mode or select **All modes** to reset it. The filter is local to the current sidebar and resets on reload.
 
 ## Remote clients
 

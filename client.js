@@ -467,7 +467,7 @@ window.__ModuleLoader__.load({
         "sidebar.workspaces",
         (Browser) =>
           function Filterable(props) {
-            const [filter, setFilter] = useState("");
+            const [selected, setFilter] = useState("");
             const list = props.useSessions((s) => s);
             const roster = header()?.inject?.();
             const store = roster?.hooks?.agentPresets;
@@ -478,13 +478,9 @@ window.__ModuleLoader__.load({
             useEffect(() => {
               if (store?.getSnapshot().status === "idle") roster.load();
             }, [store]);
-            const names = useMemo(
-              () => new Map(options?.map((p) => [p.id, p.name])),
-              [options],
-            );
             const t = ctx.locale.bind("settings.agentPreset");
-            const display = (id) =>
-              names.get(id) ??
+            const display = ({ id, name }) =>
+              name ??
               (["standard", "minimal", "chat", "ptc", "cordis"].includes(id)
                 ? t("preset" + id[0].toUpperCase() + id.slice(1) + "Name")
                 : id.replace(/^ade-/, ""));
@@ -493,12 +489,17 @@ window.__ModuleLoader__.load({
               filter: tr("filter"),
               clear: tr("clear"),
             };
+            // History can include internal jobs and uninstalled plugins.
+            // Use the live roster for membership and order, never for hiding rows.
             const modes = useMemo(() => {
-              const ids = new Set(
-                list.ids.map((id) => modeOf(list, id)).filter(Boolean),
-              );
-              return [...ids];
-            }, [list]);
+              const used = new Set(list.ids.map((id) => modeOf(list, id)));
+              return options?.filter(({ id }) => used.has(id)) ?? [];
+            }, [list, options]);
+            const active = modes.find(({ id }) => id === selected);
+            const filter = active?.id ?? "";
+            useEffect(() => {
+              if (selected && !active) setFilter("");
+            }, [selected, active]);
             const subset = useMemo(() => {
               if (!filter) return list;
               const ids = list.ids.filter((id) => modeOf(list, id) === filter);
@@ -522,12 +523,10 @@ window.__ModuleLoader__.load({
                 typeof p.onArchivedFilterPick === "function" &&
                 typeof node.type === "function"
               ) {
-                const options = modes
-                  .map((id) => [id, display(id)])
-                  .sort((a, b) => a[1].localeCompare(b[1]));
+                if (!modes.length) return node;
                 return h(FilterMenu, {
                   native: node,
-                  options,
+                  options: modes.map((mode) => [mode.id, display(mode)]),
                   filter,
                   setFilter,
                   labels,
@@ -564,7 +563,7 @@ window.__ModuleLoader__.load({
                           whiteSpace: "nowrap",
                         },
                       },
-                      display(filter),
+                      display(active),
                     ),
                     "×",
                   ),

@@ -238,6 +238,7 @@ try {
     const menu = p.getByRole("menu").filter({ hasText: "Group by" });
     await menu.getByText("Agent / mode", { exact: true }).waitFor();
     await menu.getByText("All modes", { exact: true }).waitFor();
+    assert.equal(await menu.getByText("Claude Code", { exact: true }).count(), 0);
     const item = menu.getByText(label, { exact: true });
     await item.waitFor();
     if (process.env.ADE_FILTER_PREVIEW && label === "All modes") {
@@ -476,6 +477,14 @@ try {
     });
   assert.doesNotMatch(diagnostics, /slot entry crashed/);
   console.log("PASS workflow modes independent of permission requests");
+  // Codex was disabled above. Its historical sessions must remain accessible.
+  await p.getByRole("button", { name: "View options" }).first().click();
+  const menu = p.getByRole("menu").filter({ hasText: "Group by" });
+  await menu.getByText("Grok Build", { exact: true }).waitFor();
+  assert.doesNotMatch(await menu.innerText(), /codex/i);
+  await menu.getByText("All modes", { exact: true }).click();
+  await rows.filter({ hasText: "modelcheck" }).first().waitFor();
+  console.log("PASS disabled presets stay out of filters without hiding history");
 } catch (e) {
   if (p) console.log((await p.locator("body").innerText()).slice(-600));
   throw e;
