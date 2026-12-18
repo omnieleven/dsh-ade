@@ -16,16 +16,6 @@ const add = (id, name, command, args = [], env = {}) => {
   if (previous?.command === command && previous.args) args = previous.args;
   rows[key] = { name, command, args, env };
 };
-if (
-  source.claude?.enabled &&
-  source.claude.command?.[0] === "tclaude" &&
-  find("tclaude") &&
-  providers["ade-claude"]
-)
-  add("tclaude", "TClaude", providers["ade-claude"].command, [], {
-    CLAUDE_CODE_EXECUTABLE: find("tclaude"),
-  });
-if (source.pi?.enabled && find("pi")) add("pi", "Pi", find("pi-acp"));
 for (const [key, id, name, args] of [
   ["grok-build", "grok", "Grok Build", ["--no-auto-update", "agent", "stdio"]],
   ["codebuddy-code", "codebuddy", "CodeBuddy Code", ["--acp"]],

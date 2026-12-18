@@ -73,7 +73,9 @@ ADE does not clip or summarize history. A provider may reject a large first requ
 
 ## Configure agents
 
-Without a configuration file, ADE checks PATH and common user installation directories at startup. The bundled [ACP Registry](https://github.com/agentclientprotocol/registry) snapshot supplies known commands, arguments and environment defaults. The plugin does not contact the registry at startup. A matching filename is a candidate, not a version or identity check. Only put trusted directories on PATH. TClaude needs both tclaude and claude-agent-acp. Installed versions must support ACP. Discovery checks executables without running them, installing packages or copying credentials.
+For a second Claude Code installation, add a custom provider with its own ID and name, the same Claude ACP adapter command and an `env.CLAUDE_CODE_EXECUTABLE` pointing to your local executable. Keep that configuration outside the repository.
+
+Without a configuration file, ADE checks PATH and common user installation directories at startup. The bundled [ACP Registry](https://github.com/agentclientprotocol/registry) snapshot supplies known commands, arguments and environment defaults. The plugin does not contact the registry at startup. A matching filename is a candidate, not a version or identity check. Only put trusted directories on PATH. Installed versions must support ACP. Discovery checks executables without running them, installing packages or copying credentials.
 
 For explicit entries, create `~/.config/dsh-ade/providers.json`. Existing configurations remain allowlists unless they include `"$discover": true` at the top level. Manual entries override detected commands. Use `"enabled": false` to exclude a specific provider. Keys are unique route IDs starting with ade-. Restart DSH after changing the file or installing an agent.
 
@@ -109,6 +111,8 @@ The default config directory follows XDG_CONFIG_HOME. Set DSH_ADE_CONFIG_DIR to 
 
 With an empty cache, choose the agent to start with its Default model. The plugin queries that agent for models. Select a specific model and allow a moment for its effort options to appear. Some adapters expose reasoning as model variants or have no effort control.
 
+In a blank session select the external agent and click **Resume**. The menu queries ACP for the current directory and requires list and load support. It only links the conversation you choose. Open or refocus the conversation to refresh. The agent must remain available for earlier messages to be visible. DSH retains session metadata, the load request and its own new turns. Older saved transcripts are left intact. Forking with history sharing enabled may include replayed text in the new agent’s input.
+
 Use these text commands in an external agent conversation.
 
 - `ade models` shows the selected model, effort if available, and current catalog.
@@ -127,7 +131,7 @@ When an external preset inherits Full access with `never`, ADE sets that session
 
 Commands run as the local OS user with the agent's own credentials, tools and permissions. DSH can ask for approval only when the agent requests it. The plugin never selects a permanent grant. Configure trusted executables and workspaces only.
 
-Agent progress and tool titles are stored as DSH reasoning blocks. The final answer is text. Agents without phase markers may delay answer display until turn completion. Tool output is not reproduced as a DSH tool call. Imported history remains a text transcript. Reasoning discovery may create empty external sessions. Reasoning levels are cached in catalog.json by provider and model across restarts. Initial discovery can take a few seconds. Cached options are refreshed on selection and checked against the active session before use. The DSH-side transcript limit is separate from the external agent's context window.
+Agent progress and tool titles are stored as DSH reasoning blocks. The final answer is text. Agents without phase markers may delay answer display until turn completion. Tool output is not reproduced as a DSH tool call. Replayed history is a temporary text view. Reasoning discovery may create empty external sessions. Reasoning levels are cached in catalog.json by provider and model across restarts. Initial discovery can take a few seconds. Cached options are refreshed on selection and checked against the active session before use. The DSH-side transcript limit is separate from the external agent's context window.
 
 ## Test from source
 
@@ -140,7 +144,7 @@ Create a GitHub release with a tag matching the package version (for example, `v
 
 ## Resume and upgrades
 
-Codex ACP can hold the only writer for a thread. ADE releases its Codex process after the turn and loads the same thread on the next prompt. If another client owns it, close the thread there before retrying. The DSH transcript remains readable independently. Opening a bound conversation or returning to the window automatically checks for new agent messages. Only completed exchanges after a verified position appear. Busy or unavailable agents leave the local transcript intact. A background check may briefly start an ACP process but never prompts the model. A cold resume also shows new messages in progress when the previous position is known. Resume-only adapters can continue but cannot replay history. Forking preserves the DSH transcript. The fork starts a separate agent context and does not inherit the parent's mode override.
+Codex ACP can hold the only writer for a thread. ADE releases its Codex process after the turn and loads the same thread on the next prompt. If another client owns it, close the thread there before retrying. Local turns remain readable independently. Opening a bound conversation or returning to the window automatically checks for new agent messages. Only completed exchanges after a verified position appear. Busy or unavailable agents leave the local transcript intact. A background check may briefly start an ACP process but never prompts the model. A cold resume also shows new messages in progress when the previous position is known. Resume-only adapters can continue but cannot replay history. Forking preserves the DSH transcript. The fork starts a separate agent context and does not inherit the parent's mode override.
 
 Versions through 0.4.0 wrote unrecognized events that DSH may refuse to reopen. Stop the affected profile first. From the unpacked plugin directory with the zstd command available, run the first line to preview affected DSH v4 compressed JSONL sessions. Use the second to migrate only the three legacy ADE event types. Each original is retained beside the converted file with a .pre-ade-05 suffix.
 

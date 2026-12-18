@@ -19,6 +19,7 @@ export function checkpointFor(events, binding) {
       data.id === binding.id,
   )?.data;
   if (point) return point;
+  if (binding.linked) return;
   // Older ADE builds have a binding but no position. Match only a complete exchange.
   const end = events.findLastIndex(
     (e) => e.type === "turn/end" && e.data.reason?.kind === "completed",
@@ -53,33 +54,132 @@ export function unseen(rows, point) {
   return result;
 }
 
+function completed(rows) {
+  const end = rows.findIndex((row) => !row.assistant?.trim());
+  return end < 0 ? rows : rows.slice(0, end);
+}
+
+export function replayRanges(events, binding, rows) {
+  const history = Object.create(null);
+  for (const { type, data: d } of events) {
+    if (
+      type !== positionType ||
+      !d.range ||
+      !d.commandId ||
+      d.owner !== binding.owner ||
+      d.provider !== binding.provider ||
+      d.id !== binding.id
+    )
+      continue;
+    const first = d.after ? locate(rows, d.after) + 1 : 0;
+    const last = locate(rows, d);
+    if ((d.after && !first) || last < first) continue;
+    history[d.commandId] = rows.slice(first, last + 1);
+  }
+  return history;
+}
+
 export async function installRefresh(
   ctx,
   { pool, active, delegated, isAde, record },
 ) {
+  // Projection state is durable. Only the live, non-summary wire view may
+  // contain provider data. Never return transcripts as command result text.
+  const previews = new Map();
+  const choices = new Map();
+  ctx.on?.("agent/disposed", ({ agent }) => {
+    previews.delete(agent.id);
+    choices.delete(agent.id);
+  });
   const schema = z.object({
+    owner: z.string(),
+    revision: z.number(),
     providers: z.array(z.string()),
     busy: z.boolean(),
   });
-  const init = () => ({ providers: [], busy: false });
+  const init = (header) => ({
+    owner: header.id,
+    revision: 0,
+    providers: [],
+    busy: false,
+  });
   await ctx.sessionProjections.register({
     key: "adeBindings",
-    stateVersion: 2,
+    stateVersion: 3,
     stateSchema: schema,
     init,
     apply: (state, e) => {
-      if (e.type === "session/end-seed" && e.data.inherited) return init();
+      if (e.type === "session/end-seed" && e.data.inherited)
+        return init({ id: state.owner });
+      if (e.type === "command/done")
+        return { ...state, revision: state.revision + 1 };
       if (e.type === "turn/start" || e.type === "turn/end")
         return { ...state, busy: e.type === "turn/start" };
       if (e.type !== bindingType || state.providers.includes(e.data.provider))
         return state;
       return { ...state, providers: [...state.providers, e.data.provider] };
     },
-    wire: { summary: false, viewSchema: schema, view: (state) => state },
+    wire: {
+      summary: false,
+      viewSchema: schema.extend({
+        history: z
+          .record(
+            z.string(),
+            z.array(z.object({ user: z.string(), assistant: z.string() })),
+          )
+          .optional(),
+        choices: z
+          .array(z.object({ id: z.string(), label: z.string() }))
+          .optional(),
+      }),
+      view: (state) => ({
+        ...state,
+        history: previews.get(state.owner),
+        choices: state.providers.length
+          ? undefined
+          : choices.get(state.owner)?.items,
+      }),
+    },
   });
   const reads = new Map();
   const lifetime = new AbortController();
   ctx.effect(() => () => lifetime.abort());
+  ctx.commands.register({
+    name: "ade-resume",
+    description: "Choose an existing conversation in this project",
+    recordInput: false,
+    handler: async ({ agent, signal }) => {
+      const provider = agent.model.current()?.provider;
+      const cwd = agent.session.header.cwd;
+      const free = () =>
+        isAde(provider) &&
+        cwd &&
+        agent.status === "idle" &&
+        !active.has(agent.id) &&
+        agent.model.current()?.provider === provider &&
+        !agent.session
+          .snapshotEvents()
+          .some((e) => e.type === bindingType || e.type === "turn/start");
+      const error = (text) => ({ kind: "error", text });
+      if (!free()) return error("Choose an unused agent session.");
+      const sessions = await withPeer(
+        providers[provider],
+        cwd,
+        signal,
+        async (peer) => (peer.cap.loadSession ? peer.history() : []),
+      );
+      if (!free() || signal.aborted) return error("Session changed.");
+      const items = sessions
+        .filter((s) => /^\S+$/.test(s.sessionId))
+        .map((s) => ({
+          id: s.sessionId,
+          label: s.title?.trim() || s.updatedAt || "Untitled",
+        }));
+      choices.set(agent.id, { provider, items });
+      if (!items.length) return error("No resumable sessions in this project.");
+      return { kind: "success" };
+    },
+  });
   ctx.commands.register({
     name: "ade-refresh",
     description: "Refresh the active agent conversation",
@@ -98,7 +198,7 @@ export async function installRefresh(
       const lock = JSON.stringify([provider, binding.id]);
       if (delegated.has(lock) || reads.has(lock)) return ok;
       const point = checkpointFor(agent.session.snapshotEvents(), binding);
-      if (!point) return ok;
+      if (!point && !binding.linked) return ok;
       const key = JSON.stringify([agent.id, provider]);
       const cached = pool.peers.get(key);
       if (cached?.busy || (cached && !cached.cap.loadSession)) return ok;
@@ -116,7 +216,7 @@ export async function installRefresh(
         stop,
         async (peer) => {
           if (!peer.cap.loadSession) return [];
-          return unseen(await replaySession(peer, binding.id), point);
+          return replaySession(peer, binding.id);
         },
       );
       reads.set(lock, { task, controller });
@@ -130,17 +230,33 @@ export async function installRefresh(
           ctx.agents.get(agent.id) !== agent
         )
           return ok;
-        const text = JSON.stringify(
-          rows.map(({ user, assistant }) => ({ user, assistant })),
+        const updates = point ? unseen(rows, point) : completed(rows);
+        const history = replayRanges(
+          agent.session.snapshotEvents(),
+          binding,
+          rows,
         );
-        record(agent.session, positionType, {
-          owner: agent.id,
-          provider,
-          id: binding.id,
-          ...position(rows.at(-1)),
-          commandId,
-        });
-        return { ...ok, text };
+        if (updates.length) {
+          history[commandId] = updates;
+          record(agent.session, positionType, {
+            owner: agent.id,
+            provider,
+            id: binding.id,
+            ...position(updates.at(-1)),
+            commandId,
+            range: true,
+            ...(point
+              ? {
+                  after: {
+                    digest: point.digest,
+                    ...(point.messageId ? { messageId: point.messageId } : {}),
+                  },
+                }
+              : {}),
+          });
+        }
+        previews.set(agent.id, history);
+        return ok;
       } catch (error) {
         if (!stop.aborted && !error.cause?.data?.reason)
           ctx.logger.warn("Agent history unavailable for " + provider);

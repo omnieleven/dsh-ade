@@ -36,6 +36,11 @@ export function forkHistory(session, events, provider) {
     }
     if (e.type === positionType && d.provider === provider && d.id === parent)
       point = d;
+    if (e.type === positionType && d.range && d.commandId) {
+      if (d.provider !== provider) compatible = false;
+      turns.push({ reference: d });
+      continue;
+    }
     if (e.type === positionType && d.commandId)
       updates.set(d.commandId, d.provider);
     if (

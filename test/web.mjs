@@ -238,7 +238,10 @@ try {
     const menu = p.getByRole("menu").filter({ hasText: "Group by" });
     await menu.getByText("Agent / mode", { exact: true }).waitFor();
     await menu.getByText("All modes", { exact: true }).waitFor();
-    assert.equal(await menu.getByText("Claude Code", { exact: true }).count(), 0);
+    assert.equal(
+      await menu.getByText("Claude Code", { exact: true }).count(),
+      0,
+    );
     const item = menu.getByText(label, { exact: true });
     await item.waitFor();
     if (process.env.ADE_FILTER_PREVIEW && label === "All modes") {
@@ -381,10 +384,8 @@ try {
   await see("Sonnet");
   assert.equal(await exact("Beta").count(), 0);
   await choose("Sonnet");
-  await send("ade history");
-  await see("ade load live");
-  await send("ade load live");
-  await see("Resumed");
+  await p.getByRole("button", { name: "Resume session · Resume" }).click();
+  await choose("Replay");
   await see("Hi there");
   await p.waitForTimeout(900);
   writeFileSync(join(home, "external"), "yes");
@@ -404,7 +405,20 @@ try {
     await p.locator("body").innerText(),
     /ade-refresh|Already up to date/,
   );
-  console.log("PASS automatic history on reopen and focus");
+  const logs = execFileSync(
+    "find",
+    [join(home, "sessions"), "-name", "*.zstd"],
+    { encoding: "utf8" },
+  )
+    .trim()
+    .split("\n");
+  const saved = execFileSync("zstd", ["-dc", ...logs], {
+    encoding: "utf8",
+    maxBuffer: 32000000,
+  });
+  assert(saved.includes("plugin:dsh-ade/position"));
+  assert.doesNotMatch(saved, /External answer|Focused answer|Hi there/);
+  console.log("PASS reference-only history on reopen and focus");
   await send("continue");
   await see("live alpha continue");
   assert((await p.locator("body").innerText()).includes("modelcheck"));
@@ -484,7 +498,9 @@ try {
   assert.doesNotMatch(await menu.innerText(), /codex/i);
   await menu.getByText("All modes", { exact: true }).click();
   await rows.filter({ hasText: "modelcheck" }).first().waitFor();
-  console.log("PASS disabled presets stay out of filters without hiding history");
+  console.log(
+    "PASS disabled presets stay out of filters without hiding history",
+  );
 } catch (e) {
   if (p) console.log((await p.locator("body").innerText()).slice(-600));
   throw e;

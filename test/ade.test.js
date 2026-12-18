@@ -13,7 +13,6 @@ test("discovery only inspects adapter files and respects explicit and disabled e
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const bin of [
     "codex-acp",
-    "tclaude",
     "claude-agent-acp",
     "grok",
     "gemini",
@@ -27,11 +26,7 @@ test("discovery only inspects adapter files and respects explicit and disabled e
   const file = join(dir, "providers.json");
   const detect = () => discoverProviders([dir], {}, []);
   const found = loadProviders(file, detect);
-  assert.equal(Object.keys(found).length, 9);
-  assert.equal(
-    found["ade-tclaude"].env.CLAUDE_CODE_EXECUTABLE,
-    join(dir, "tclaude"),
-  );
+  assert.equal(Object.keys(found).length, 8);
   assert.deepEqual(found["ade-grok"].args, [
     "--no-auto-update",
     "agent",

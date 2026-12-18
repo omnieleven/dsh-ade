@@ -25,6 +25,8 @@ To install from [GitHub Releases](https://github.com/omnieleven/dsh-ade/releases
 
 Open **Plugins → DSH ADE** to check which agents are enabled. Start a conversation, open the mode menu and choose an agent. Its adapter determines the available models, reasoning levels, permissions and attachment support. Start a new session to change agents.
 
+To continue an existing agent conversation, open the same project, choose the agent in a new session and click **Resume**. ADE reads earlier exchanges from the agent on demand. DSH saves the link, title, replay positions and new turns made through DSH.
+
 Use **View options → Agent / mode** to filter the sidebar. Hover over any conversation to see its mode.
 
 ![Filter conversations by agent or mode](docs/filter-preview.png)

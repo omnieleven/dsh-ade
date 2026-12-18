@@ -74,13 +74,6 @@ export function discoverProviders(
         ...(settings ? { env: { ...settings } } : {}),
       };
   }
-  const tclaude = executable("tclaude", dirs);
-  if (tclaude && rows["ade-claude"])
-    rows["ade-tclaude"] = {
-      name: "TClaude",
-      command: rows["ade-claude"].command,
-      env: { CLAUDE_CODE_EXECUTABLE: tclaude },
-    };
   return rows;
 }
 export function loadProviders(file = providerFile, detect = discoverProviders) {

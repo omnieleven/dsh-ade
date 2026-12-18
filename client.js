@@ -167,9 +167,6 @@ window.__ModuleLoader__.load({
       "ade-claude": [
         "M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z",
       ],
-      "ade-tclaude": [
-        "M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z",
-      ],
       "ade-codebuddy": [
         "M18.777 1.647c.28-.02.536.114.972.51 1.018.926 2.437 2.828 3.318 4.452l.34.631.482.24.11.06v3.638a5.206 5.206 0 00-5.32-1.23c-.491.166-1.021.471-2.08 1.082l-6.09 3.516c-1.057.61-1.586.916-1.975 1.259a5.208 5.208 0 00-1.493 5.572c.165.49.471 1.02 1.082 2.08l.315.543h-3.26c-.685 0-1.34-.135-1.939-.377-.169-.956-.009-1.789.469-2.335.158-.18.164-.189.13-.493a11.846 11.846 0 01-.057-1.711l.02-.444-.667-1.18C2.1 15.622 1.445 14.078 1.192 12.9c-.133-.647-.125-.934.04-1.146.1-.128.427-.261.822-.334.994-.175 3.162-.017 5.575.41l.25.043.551-.487c.915-.81 1.522-1.264 2.641-1.962 1.167-.73 2.484-1.331 3.967-1.807l.476-.152.261-.688c.937-2.471 1.896-4.293 2.58-4.9.235-.21.25-.22.422-.23z",
         "M12.139 18.2a1.203 1.203 0 011.642.44l1.296 2.243a1.204 1.204 0 01-2.083 1.203l-1.296-2.243a1.203 1.203 0 01.44-1.644zM18.629 14.452a1.203 1.203 0 011.642.44l1.295 2.244a1.203 1.203 0 11-2.083 1.203l-1.295-2.243a1.203 1.203 0 01.44-1.644z",
@@ -600,6 +597,8 @@ window.__ModuleLoader__.load({
       const group = state.groups.find((g) => g.id === current?.provider);
       const model = group?.models.find((m) => m.id === current.model);
 
+      const links = props.useProjection("adeBindings");
+      const blank = props.useProjection("agentPresetSelectable");
       const visible = state.groups.filter((g) =>
         active?.startsWith("ade-") ? g.id === active : !g.id.startsWith("ade-"),
       );
@@ -640,6 +639,24 @@ window.__ModuleLoader__.load({
             justifyContent: "flex-end",
           },
         },
+        active &&
+          !links?.providers?.length &&
+          blank !== false &&
+          h(Picker, {
+            label: "Resume session",
+            value: "Resume",
+            locked: disabled || links?.busy,
+            items: links?.choices ?? [],
+            action: async () => {
+              await props.resume("");
+              return { reveal: true };
+            },
+            choose: (id) =>
+              props.resume(
+                id,
+                links.choices.find((row) => row.id === id)?.label,
+              ),
+          }),
         active && !visible.length && h("span", null, "Agent unavailable"),
         visible.length > 0 &&
           h(Picker, {
@@ -673,7 +690,10 @@ window.__ModuleLoader__.load({
           }),
       );
     }
-    function Updates({ node }) {
+    function Updates({ node, useProjection }) {
+      const history = useProjection("adeBindings")?.history;
+      const live = history?.[node.commandId];
+      if (live) return h(Transcript, { rows: live });
       if (!node.outcome?.text || node.outcome.kind !== "success") return null;
       let rows;
       try {
@@ -682,6 +702,9 @@ window.__ModuleLoader__.load({
         return null;
       }
       if (!Array.isArray(rows)) return null;
+      return h(Transcript, { rows });
+    }
+    function Transcript({ rows }) {
       return h(
         "section",
         {
@@ -717,6 +740,7 @@ window.__ModuleLoader__.load({
     function useRefresh(id, provider, bindings, refresh) {
       const latest = useRef(refresh);
       const bound = bindings?.providers?.includes(provider);
+      const opened = useRef(null);
       latest.current = bindings?.busy ? undefined : refresh;
       useEffect(() => {
         if (!bound) return;
@@ -726,7 +750,15 @@ window.__ModuleLoader__.load({
           if (!document.hidden)
             timer = setTimeout(() => latest.current?.().catch(() => {}), 300);
         };
-        schedule();
+        const key = JSON.stringify([id, provider]);
+        if (!bindings?.busy && opened.current !== key) {
+          timer = setTimeout(() => {
+            if (latest.current) {
+              opened.current = key;
+              latest.current().catch(() => {});
+            }
+          }, 300);
+        }
         window.addEventListener("focus", schedule);
         document.addEventListener("visibilitychange", schedule);
         return () => {
@@ -734,7 +766,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener("focus", schedule);
           document.removeEventListener("visibilitychange", schedule);
         };
-      }, [id, provider, bound]);
+      }, [id, provider, bound, bindings?.busy]);
     }
     function Permissions(props) {
       const { original, useProjection, directory, locked, execute } = props;
@@ -948,6 +980,7 @@ window.__ModuleLoader__.load({
         "modelDirectories",
         "remote",
         "remote.commands",
+        "remote.session",
       ],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register("dsh-ade.settings", settingsCopy));
@@ -977,6 +1010,12 @@ window.__ModuleLoader__.load({
           ctx.slots.register(
             { name: "conversation.chat.commandview", key: "ade-refresh" },
             Updates,
+          ),
+        );
+        ctx.slots.inject("conversation.chat.commandview", () =>
+          ctx.slots.register(
+            { name: "conversation.chat.commandview", key: "ade-resume" },
+            () => null,
           ),
         );
         const dock = "conversation.composer.dock";
@@ -1052,6 +1091,33 @@ window.__ModuleLoader__.load({
               priority: -10,
               inject: (id) => ({
                 directory: dir(id),
+                resume: async (token, title) => {
+                  if (token) {
+                    const r = await ctx.remote.session.prompt(
+                      {
+                        sessionId: id,
+                        requestId: crypto.randomUUID(),
+                        mode: "queue",
+                        content: [{ type: "text", text: "ade load " + token }],
+                      },
+                      new AbortController().signal,
+                    );
+                    if (r.ok && title)
+                      await ctx.remote.session.rename({
+                        sessionId: id,
+                        title: title.slice(0, 120),
+                      });
+                    return r;
+                  }
+                  const r = await ctx.remote.commands.execute(
+                    id,
+                    "/ade-resume",
+                    [],
+                  );
+                  if (!r.ok) throw Error(r.error.message);
+                  if (r.value?.result?.kind === "error")
+                    throw Error(r.value.result.text);
+                },
 
                 available:
                   !ctx.sessions.subagentAddress(id) ||

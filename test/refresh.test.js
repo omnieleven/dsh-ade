@@ -83,3 +83,50 @@ test("busy agents skip refresh and foreground prompts preempt background reads",
   assert.deepEqual(await task, { kind: "success" });
   assert.equal(pool.peers.size, 0);
 });
+
+test("linked history ignores the synthetic load turn and rehydrates only verified ranges", async () => {
+  const { replayRanges } = await import("../refresh.js");
+  const linked = { ...binding, linked: true };
+  const events = [
+    { type: "turn/start" },
+    {
+      type: "user/message",
+      data: {
+        source: { kind: "user" },
+        content: [{ type: "text", text: "ade load live" }],
+      },
+    },
+    {
+      type: "assistant/message",
+      data: {
+        message: {
+          source: { provider: binding.provider },
+          content: [{ type: "text", text: "Resumed" }],
+        },
+      },
+    },
+    { type: "turn/end", data: { reason: { kind: "completed" } } },
+  ];
+  assert.equal(checkpointFor(events, linked), undefined);
+  const next = { user: "new message", assistant: "external reply" };
+  const later = { user: "after fork", assistant: "not inherited" };
+  const mark = (commandId, turn, after) => ({
+    type: "plugin:dsh-ade/position",
+    data: { ...linked, range: true, commandId, ...position(turn), after },
+  });
+  events.push(mark("first", row), mark("second", next, position(row)));
+  const restored = replayRanges(events, linked, [row, next, later]);
+  assert.deepEqual(restored.first, [row]);
+  assert.deepEqual(restored.second, [next]);
+  assert.deepEqual(
+    Object.keys(replayRanges(events, linked, [next, later])),
+    [],
+  );
+  assert.deepEqual(
+    Object.keys(
+      replayRanges(events, { ...linked, owner: "other" }, [row, next]),
+    ),
+    [],
+  );
+  assert.doesNotMatch(JSON.stringify(events), /external reply|new message/);
+});

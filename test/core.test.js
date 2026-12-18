@@ -334,17 +334,18 @@ test("a fork transfers inherited dialogue only once, excluding internal blocks",
   );
   assert.doesNotMatch(await run("continue"), /earlier question/);
 });
-test("load coalesces chunks and sync reads only the unseen suffix", async (t) => {
+test("load saves the binding without saving replay text", async (t) => {
   const { run, events, pool } = setup(t);
   await assert.rejects(run("ade sync"), /existing/);
   const out = await run("ade load live");
-  assert.match(out, /Hi there/);
-  assert.doesNotMatch(out, /progress/);
-  const marks = () =>
-    events.filter((e) => e.type === "plugin:dsh-ade/position");
-  assert.equal(marks()[0].data.messageId, "agent");
-  assert.doesNotMatch(JSON.stringify(marks()), /Hello|Hi there/);
-  assert.equal(await run("ade sync"), "Already up to date.");
+  assert.match(out, /Resumed/);
+  assert.equal(
+    events.find((e) => e.type === "plugin:dsh-ade/bound").data.linked,
+    true,
+  );
+  assert.doesNotMatch(
+    JSON.stringify([events, out, await run("ade sync")]),
+    /Hello|Hi there/,
+  );
   assert.equal(pool.peers.size, 0);
-  assert.equal(marks().length, 1);
 });

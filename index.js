@@ -1,13 +1,12 @@
 import { installIM } from "./im.js";
 import { installPresets } from "./presets.js";
-import { installRefresh, checkpointFor } from "./refresh.js";
+import { installRefresh, checkpointFor, replayRanges } from "./refresh.js";
 import {
   humanMessage,
   positionType,
   position,
   locate,
   replaySession,
-  displayRows,
 } from "./timeline.js";
 import { forkHistory, openBranch, branchInput } from "./handoff.js";
 import {
@@ -221,6 +220,48 @@ export async function runTurn({
           ? forkHistory(session, events, provider)
           : undefined;
       const native = await openBranch(peer, history);
+      if (history && !native) {
+        const sources = new Map();
+        const turns = [];
+        for (const turn of history.turns) {
+          const ref = turn.reference;
+          if (!ref) {
+            turns.push(turn);
+            continue;
+          }
+          if (
+            !providers[ref.provider] ||
+            config.isEnabled?.(ref.provider) === false
+          )
+            throw Error("The original agent is unavailable for this branch.");
+          const key = JSON.stringify([ref.provider, ref.id]);
+          if (!sources.has(key)) {
+            const replay = await withPeer(
+              providers[ref.provider],
+              cwd,
+              signal,
+              async (source) => {
+                if (!source.cap.loadSession)
+                  throw Error("Agent history is unavailable.");
+                return replaySession(source, ref.id);
+              },
+            );
+            sources.set(
+              key,
+              replayRanges(
+                events.slice(0, session.inheritedEventCount),
+                ref,
+                replay,
+              ),
+            );
+          }
+          const slice = sources.get(key)[ref.commandId];
+          if (!slice) throw Error("Cannot verify the historical branch point.");
+          for (const { user, assistant } of slice)
+            turns.push({ user, assistant });
+        }
+        history.turns = turns;
+      }
       const target = binding?.id ?? load?.[1];
       let rows = [];
       if (!peer.id) {
@@ -234,14 +275,7 @@ export async function runTurn({
         signal.throwIfAborted();
         if (!rows.length) write("The agent returned no conversation history.");
         else if (!updates.length) write("Already up to date.");
-        else {
-          write(
-            (at < 0 ? "**Agent history**" : "**New in the agent**") +
-              "\n\n" +
-              displayRows(updates),
-          );
-          checkpoint(peer.id, rows.at(-1));
-        }
+        else write("History is available in the conversation view.");
         return;
       }
       if (history?.parent === peer.id)
@@ -308,6 +342,7 @@ export async function runTurn({
           provider,
           cwd,
           id: peer.id,
+          ...(load ? { linked: true } : {}),
           ...(history
             ? {
                 handoff: native ? "native" : "text",
@@ -315,22 +350,14 @@ export async function runTurn({
             : {}),
         });
       if (load) {
-        if (rows.length) {
-          write(displayRows(rows));
-          checkpoint(peer.id, rows.at(-1));
-        }
-        write("\n\nResumed " + providers[provider].name + " session.");
+        write("Resumed " + providers[provider].name + " session.");
         return;
       }
 
       signal.throwIfAborted();
       publish(session, provider, nativeMenu(peer.mode));
       peer.onAsk = approve;
-      if (at >= 0 && updates.length)
-        write(
-          "**New in the agent**\n\n" + displayRows(updates) + "\n\n",
-          "reasoning",
-        );
+
       let assistant = "",
         messageId;
       const stream = transcript((chunk, kind) => {
@@ -579,6 +606,7 @@ export async function apply(ctx, config = {}) {
           model,
           reasoningEffort,
           config: {
+            isEnabled: isAde,
             forkContext: config.forkContext.get(),
             showToolDetails: config.showToolDetails.get(),
           },
