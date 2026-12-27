@@ -26,7 +26,6 @@ jobs:
       - run: npm test
       - run: npm audit --omit=dev --audit-level=high
       - run: node scripts/check-package.mjs
-      - run: npm publish ./dsh-ade-*.tgz --access public --dry-run --ignore-scripts
 
   publish:
     needs: verify
@@ -49,6 +48,10 @@ jobs:
       - name: Check for a matching publication on retries
         id: registry
         run: node scripts/verify-publication.mjs --check
+      # npm also rejects already published versions during a dry run.
+      - name: Preview a new version
+        if: steps.registry.outputs.published != 'true'
+        run: npm publish ./dsh-ade-*.tgz --access public --dry-run --ignore-scripts --registry=https://registry.npmjs.org/
       - name: Publish with npm trusted publishing
         if: steps.registry.outputs.published != 'true'
         run: npm publish ./dsh-ade-*.tgz --access public --tag latest --provenance --ignore-scripts --registry=https://registry.npmjs.org/
