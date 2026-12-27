@@ -7,7 +7,7 @@ import {
   statSync,
   readdirSync,
 } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 
 export const configDir =
@@ -76,6 +76,23 @@ export function discoverProviders(
   }
   return rows;
 }
+// Only the Cursor ACP CLI supports this opt-in. Leave discovery, passive
+// history readers and other adapters on the unmodified launch configuration.
+export function cursorCLI(row) {
+  return (
+    /^(cursor-agent|agent)(\.exe)?$/i.test(basename(row.command)) &&
+    row.args?.includes("acp")
+  );
+}
+export function selectedWorkspace(row) {
+  if (
+    !row?.trustSelectedWorkspace ||
+    !cursorCLI(row) ||
+    row.args.includes("--trust")
+  )
+    return row;
+  return { ...row, args: ["--trust", ...row.args] };
+}
 export function loadProviders(file = providerFile, detect = discoverProviders) {
   const configured = existsSync(file);
   const config = configured ? JSON.parse(readFileSync(file, "utf8")) : {};
@@ -97,6 +114,8 @@ export function loadProviders(file = providerFile, detect = discoverProviders) {
     }
     if (
       (row?.enabled !== undefined && typeof row.enabled !== "boolean") ||
+      (row?.trustSelectedWorkspace !== undefined &&
+        typeof row.trustSelectedWorkspace !== "boolean") ||
       !/^ade-[a-z0-9-]+$/.test(id) ||
       !row ||
       typeof row.name !== "string" ||
@@ -109,6 +128,12 @@ export function loadProviders(file = providerFile, detect = discoverProviders) {
           typeof row.env !== "object" ||
           Array.isArray(row.env) ||
           !Object.values(row.env).every((v) => typeof v === "string"))) ||
+      (row.sessionDirectory !== undefined &&
+        row.sessionDirectory !== false &&
+        (typeof row.sessionDirectory !== "string" ||
+          !isAbsolute(row.sessionDirectory))) ||
+      !Array.isArray(row.excludeSessionIds ?? []) ||
+      !(row.excludeSessionIds ?? []).every((id) => typeof id === "string") ||
       !Array.isArray(row.args ?? []) ||
       !(row.args ?? []).every((x) => typeof x === "string")
     )

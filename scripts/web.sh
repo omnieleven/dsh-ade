@@ -1,15 +1,15 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+umask 077
 export DSH_HOME="${DSH_ADE_HOME:-$PWD/.lab}"
-if [ "$DSH_HOME" = "$HOME/.dsh" ]; then
+mkdir -p "$DSH_HOME"
+DSH_HOME=$(cd "$DSH_HOME" && pwd -P)
+if [ -d "$HOME/.dsh" ] && [ "$DSH_HOME" -ef "$HOME/.dsh" ]; then
   echo 'Choose a separate DSH_ADE_HOME for development.' >&2
   exit 1
 fi
-umask 077
-if [ -n "${DSH_ADE_HOME:-}" ]; then
-  export DSH_ADE_CONFIG_DIR="${DSH_ADE_CONFIG_DIR:-$DSH_HOME/ade}"
-fi
+export DSH_ADE_CONFIG_DIR="${DSH_ADE_CONFIG_DIR:-$DSH_HOME/ade}"
 dsh web --dump-config >/dev/null
 mkdir -p "$DSH_HOME/profiles/web/node_modules"
 ln -sfn "$PWD" "$DSH_HOME/profiles/web/node_modules"/dsh-ade

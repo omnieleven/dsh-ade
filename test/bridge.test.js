@@ -90,3 +90,42 @@ test("tool previews require opt-in and context usage stays in progress", () => {
     assert.equal(answer, "done");
   }
 });
+
+test("interleaved ACP progress updates retain titles and only opt-in excerpts", () => {
+  for (const details of [false, true]) {
+    let log = "",
+      answer = "";
+    const stream = transcript((s, type) => {
+      if (type === "reasoning") log += s;
+      else answer += s;
+    }, details);
+    const tool = (toolCallId, status, title, output) =>
+      stream.update({
+        sessionUpdate: title ? "tool_call" : "tool_call_update",
+        toolCallId,
+        title,
+        status,
+        rawInput: { data: "private args" },
+        content: output
+          ? [{ type: "content", content: { type: "text", text: output } }]
+          : [],
+      });
+    tool("key-a", "pending", "Read");
+    tool("key-b", "in_progress", "Edit");
+    tool("key-b", "in_progress");
+    tool("key-a", "completed", undefined, "sample");
+    tool("key-a", "completed", undefined, "sample");
+    tool("key-b", "failed");
+    stream.update({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "done" },
+    });
+    stream.end();
+    assert.equal(answer, "done");
+    assert.doesNotMatch(log, /private args|key-a|key-b/);
+    assert.equal(log.match(/in_progress/g)?.length, 1);
+    assert.match(log, /Read. completed · ACP #1/);
+    assert.match(log, /Edit. failed · ACP #2/);
+    assert.equal(log.split("sample").length, details ? 2 : 1);
+  }
+});

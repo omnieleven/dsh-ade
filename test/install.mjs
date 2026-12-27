@@ -38,6 +38,10 @@ try {
   dsh("plugin", "--profile", "web", "add", source);
   assert(existsSync(installed));
   const manifest = JSON.parse(readFileSync(join(installed, "package.json")));
+  assert.equal(
+    manifest.version,
+    JSON.parse(readFileSync("package.json")).version,
+  );
   for (const lang of ["zh", "en"]) {
     const file = JSON.parse(
       readFileSync(join(installed, "locale", lang + ".json")),
@@ -69,6 +73,9 @@ try {
   await click("Plugins");
   await click("DSH ADE");
   await page.waitForTimeout(1100);
+  // Newer plugin managers separate the detail document and configuration.
+  const overview = page.getByRole("tab", { name: "Overview", exact: true });
+  if (await overview.isVisible()) await overview.click();
   await page
     .getByText(/Start a new session and open the mode menu/)
     .first()
@@ -83,6 +90,8 @@ try {
     assert(await image.evaluate((i) => i.naturalWidth > 0));
   }
   console.log("PASS plugin detail and bundled screenshots");
+  if (await overview.isVisible())
+    await page.getByRole("tab", { name: "Settings", exact: true }).click();
   await page.getByText("No agents found", { exact: true }).waitFor();
   console.log("PASS empty provider list");
   await browser.close();

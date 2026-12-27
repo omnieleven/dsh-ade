@@ -17,6 +17,12 @@ const [packed] = JSON.parse(
   execFileSync("npm", ["pack", "--json", "--ignore-scripts"]),
 );
 const files = new Set(packed.files.map((f) => f.path));
+// Keep the release surface explicit. npm also includes the root metadata.
+assert.deepEqual(
+  files,
+  new Set([...pkg.files, "LICENSE", "README.md", "package.json"]),
+  "Unexpected or missing package files",
+);
 const read = (path) =>
   execFileSync("tar", ["-xOf", packed.filename, "package/" + path], {
     encoding: "utf8",
@@ -26,6 +32,10 @@ for (const entry of [
   "LICENSE-icons",
   "LICENSE-registry",
   "registry.json",
+  "history-stdio.mjs",
+  "search.js",
+  "search-sources.js",
+  "search-worker.js",
   pkg.main,
   pkg.icon,
   pkg.dsh.bundle.patch,
@@ -39,11 +49,19 @@ for (const language of ["en", "zh"]) {
 }
 for (const file of files) {
   assert(
-    !/(^|\/)(?:\.env.*|\.npmrc|providers\.json|catalog\.json|.*\.(?:pem|key|log)|test|node_modules)(?:\/|$)/.test(
+    !/(^|\/)(?:\.env.*|\.npmrc|providers\.json|history\.json|catalog\.json|.*\.(?:pem|key|log)|test|node_modules)(?:\/|$)/.test(
       file,
     ),
     file,
   );
+  if (/\.(?:js|mjs|md|json|yml|svg)$/.test(file)) {
+    assert(
+      !/(?:\/(?:Users|home)\/[^/\s]+\/|[A-Z]:[\\/]+Users[\\/]+|\/private\/var\/folders\/[^/\s]+\/|file:\/\/\/)/i.test(
+        read(file),
+      ),
+      "Machine-specific path in " + file,
+    );
+  }
   if (file.endsWith(".md")) {
     for (const [, link] of read(file).matchAll(/\]\(([^\s)]+)\)/g)) {
       if (!/^(?:https?:|#)/.test(link))

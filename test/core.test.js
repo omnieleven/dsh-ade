@@ -175,6 +175,141 @@ test("delegation is scoped to saved parent links and requires approval", async (
     /not approved/,
   );
 });
+test("workspace changes while approving a delegation require a new decision", async (t) => {
+  const { agent } = setup(t);
+  const folders = [agent.session.header.cwd, "/extra"];
+  const registry = {
+    resolveBySession: () => ({ id: "project", defaultEnvironmentId: "env" }),
+    environments: {
+      mainDirectory: () => folders[0],
+      get: () => ({
+        resources: folders.map((path) => ({ kind: "dir", path })),
+      }),
+    },
+  };
+  const tool = delegation(
+    {
+      agentPresets: { composedPreset: () => "standard" },
+      get: () => registry,
+      sessionController: { create: assert.fail },
+      approval: {
+        request: async ({ reason }) => {
+          assert.match(reason, /extra/);
+          folders.push("/changed");
+          return "allowed-once";
+        },
+      },
+    },
+    assert.fail,
+  );
+  await assert.rejects(
+    tool.execute(
+      { action: "start", provider: "ade-codex", prompt: "test" },
+      { agent, signal: AbortSignal.timeout(1000) },
+    ),
+    /changed during approval/,
+  );
+});
+test("delegated prompts use the child's own environment after a move and recheck new tasks", async (t) => {
+  const { agent } = setup(t);
+  const cwd = agent.session.header.cwd;
+  const target = {
+    model: { current: () => ({ provider: "ade-codex" }) },
+    session: {
+      header: { cwd },
+      snapshotEvents: () => [
+        { type: "environment/change", data: { id: "original" } },
+      ],
+    },
+    status: "idle",
+    followup: (m) => sent.push(m.content[0].text),
+  };
+  const registry = {
+    resolveBySession: () => ({
+      id: "project",
+      defaultEnvironmentId: "new-default",
+    }),
+    environments: {
+      mainDirectory: () => cwd,
+      get: (id) => ({ resources: [{ kind: "dir", path: "/" + id }] }),
+    },
+  };
+  const sent = [],
+    reasons = [];
+  const tool = delegation(
+    {
+      agentPresets: { composedPreset: () => "standard" },
+      get: () => registry,
+      sandboxPolicy: { resolve: () => ({ mode: "workspace-write" }) },
+      sessionController: {
+        create: async () => ({ sessionId: "linked" }),
+        resolveAgent: async () => ({ agent: target }),
+      },
+      approval: {
+        request: async ({ reason }) => {
+          reasons.push(reason);
+          return "allowed-once";
+        },
+      },
+    },
+    (s, type, data) => s.append(type, data),
+  );
+  const exec = { agent, signal: AbortSignal.timeout(1000) };
+  await assert.rejects(
+    tool.execute(
+      { action: "start", provider: "ade-codex", prompt: "first" },
+      exec,
+    ),
+    /changed during creation/,
+  );
+  assert.match(reasons[0], /new-default/);
+  assert.deepEqual(sent, []);
+  await tool.execute(
+    { action: "send", sessionId: "linked", prompt: "next" },
+    exec,
+  );
+  assert.match(reasons[1], /original/);
+  assert.doesNotMatch(reasons[1], /new-default/);
+  assert.deepEqual(sent, ["next"]);
+});
+test("new delegations prefer Grok Build while existing Cursor links remain readable", async (t) => {
+  const { agent } = setup(t);
+  const ids = ["ade-cursor", "ade-grok"];
+  const tool = delegation(
+    {
+      agentPresets: { composedPreset: () => "standard" },
+      sessionController: {
+        resolveAgent: async () => ({
+          agent: {
+            status: "idle",
+            model: { current: () => ({ provider: "ade-cursor" }) },
+            session: { header: agent.session.header, snapshotEvents: () => [] },
+          },
+        }),
+      },
+    },
+    () => {},
+    ids,
+  );
+  const exec = { agent, signal: new AbortController().signal };
+  const options = tool.parameters.properties.provider;
+  assert.deepEqual(options.enum, ["ade-grok"]);
+  await assert.rejects(
+    tool.execute(
+      { action: "start", provider: "ade-cursor", prompt: "task" },
+      exec,
+    ),
+    /Unknown agent/,
+  );
+  agent.session.append("plugin:dsh-ade/link", {
+    parent: agent.id,
+    sessionId: "old",
+    provider: "ade-cursor",
+  });
+  await tool.execute({ action: "read", sessionId: "old" }, exec);
+  ids.pop();
+  assert.deepEqual(options.enum, ["ade-cursor"]);
+});
 test("a linked task accepts a follow-up and returns its latest text", async (t) => {
   const { agent } = setup(t);
   const sent = [];

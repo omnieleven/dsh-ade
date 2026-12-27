@@ -38,6 +38,17 @@ test("a native fork uses the verified child and never loads the parent", async (
   assert.equal(peer.id, "child");
   assert.equal(peer.onUpdate, undefined);
 });
+test("a native fork sends the same additional directories as a new session", async () => {
+  const peer = mock();
+  peer.additionalDirectories = ["/other"];
+  peer.cap.sessionCapabilities.additionalDirectories = {};
+  const fork = peer.rpc.unstable_forkSession;
+  peer.rpc.unstable_forkSession = async (params) => {
+    assert.deepEqual(params.additionalDirectories, ["/other"]);
+    return fork(params);
+  };
+  assert.equal(await openBranch(peer, history), true);
+});
 test("branching earlier than the agent tip discards the later history", async () => {
   const peer = mock(true);
   assert.equal(await openBranch(peer, history), false);

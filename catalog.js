@@ -10,7 +10,7 @@ import {
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { providers, withPeer } from "./acp.js";
-import { catalogFile } from "./providers.js";
+import { catalogFile, cursorCLI, selectedWorkspace } from "./providers.js";
 
 // ACP exposes thought levels for the selected model. Never apply that answer
 // to the other entries in the model list.
@@ -65,35 +65,58 @@ export function createCatalog(onChange, file = catalogFile) {
       onChange();
     }
   }
-  function discover(provider, model, cwd) {
+  function discover(provider, model, cwd, selected = false) {
     if (!Object.hasOwn(providers, provider) || !cwd) return;
-    const key = JSON.stringify([provider, model, cwd]);
+    const spec = providers[provider];
+    const launch = selected ? selectedWorkspace(spec) : spec;
+    // Cursor persists model changes even on a throwaway session. Its ACP
+    // menu already includes variants and no independent effort selector.
+    const cursor = cursorCLI(spec);
+    const key = JSON.stringify([
+      provider,
+      cursor ? "" : model,
+      cwd,
+      launch !== spec,
+    ]);
     if (menus.has(key)) return menus.get(key);
     if (!inflight.has(key)) {
       const signal = AbortSignal.any([
         lifetime.signal,
         AbortSignal.timeout(30000),
       ]);
-      const request = withPeer(
-        providers[provider],
-        cwd,
-        signal,
-        async (peer) => {
-          await peer.open();
+      const request = withPeer(launch, cwd, signal, async (peer) => {
+        await peer.open();
+        if (!cursor) {
+          if (
+            model !== "auto" &&
+            model !== peer.menu.current &&
+            !peer.menu.items.some((m) => m.id === model)
+          ) {
+            update(
+              provider,
+              peer.menu.items,
+              peer.reasoning?.efforts,
+              "auto",
+              peer.cap.promptCapabilities?.image === true,
+            );
+            throw Error(
+              "Model no longer available. Select a model from the refreshed list.",
+            );
+          }
           await peer.select(model);
-          signal.throwIfAborted();
-          update(
-            provider,
-            peer.menu.items,
-            peer.reasoning?.efforts,
-            model,
-            peer.cap.promptCapabilities?.image === true,
-          );
-          const menu = nativeMenu(peer.mode);
-          menus.set(key, menu);
-          return menu;
-        },
-      ).finally(() => inflight.delete(key));
+        }
+        signal.throwIfAborted();
+        update(
+          provider,
+          peer.menu.items,
+          peer.reasoning?.efforts,
+          cursor ? "auto" : model,
+          peer.cap.promptCapabilities?.image === true,
+        );
+        const menu = nativeMenu(peer.mode);
+        menus.set(key, menu);
+        return menu;
+      }).finally(() => inflight.delete(key));
       inflight.set(key, request);
     }
     return inflight.get(key);

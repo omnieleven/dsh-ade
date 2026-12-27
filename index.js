@@ -1,3 +1,9 @@
+import { selectedWorkspace } from "./providers.js";
+import { sessionDirectories, stoppedSessions } from "./workspace.js";
+import { historyBridge } from "./history-bridge.js";
+import { installReferences, directReferences } from "./references.js";
+import { installDiscovery } from "./discovery.js";
+import { installSearch } from "./search.js";
 import { installIM } from "./im.js";
 import { installPresets } from "./presets.js";
 import { installRefresh, checkpointFor, replayRanges } from "./refresh.js";
@@ -7,8 +13,9 @@ import {
   position,
   locate,
   replaySession,
+  turnInput,
 } from "./timeline.js";
-import { forkHistory, openBranch, branchInput } from "./handoff.js";
+import { forkHistory, openBranch } from "./handoff.js";
 import {
   bindingType,
   bindingFor,
@@ -55,7 +62,8 @@ function stepInput(events, provider, relay) {
       e.type === "user/message" &&
       e.data.source?.kind === "im" &&
       e.data.source.form === "relay");
-  const messages = events.slice(start + 1).filter(accepted);
+  let step = events.slice(start + 1);
+  const messages = step.filter(accepted);
   // DSH reissues an explicit Retry as an empty message. Only replay an
   // uncompleted user step for the same provider, never a previous success.
   if (
@@ -73,8 +81,12 @@ function stepInput(events, provider, relay) {
     const prior = previous.findLastIndex((e) => e.type === "step/start");
     if (!failed || !provider || source !== provider || prior < 0)
       throw Error("Please send a new message to this agent.");
-    messages.push(...previous.slice(prior + 1).filter(accepted));
+    step = previous.slice(prior + 1);
+    messages.push(...step.filter(accepted));
   }
+  const references = directReferences(step).flatMap((e) =>
+    e.data.content.filter((b) => b.type === "text").map((b) => b.text),
+  );
   const blocks = messages.flatMap((e) => e.data.content);
   if (!blocks.length) throw Error("No user input in this step");
   const text = blocks
@@ -86,7 +98,11 @@ function stepInput(events, provider, relay) {
     blocks,
     text,
     plain,
-    command: plain && messages.every(humanMessage) ? text : "",
+    references,
+    command:
+      !relay && !references.length && plain && messages.every(humanMessage)
+        ? text
+        : "",
   };
 }
 
@@ -148,7 +164,11 @@ export async function runTurn({
 }) {
   const { session } = agent;
   const events = session.snapshotEvents();
-  const { text, blocks, plain, command } = stepInput(events, provider, relay);
+  const { text, blocks, plain, command, references } = stepInput(
+    events,
+    provider,
+    relay,
+  );
   const cwd = session.header.cwd;
   if (!cwd) throw Error("A local working directory is required");
   const binding = bindingFor(agent, provider);
@@ -156,7 +176,16 @@ export async function runTurn({
     throw Error("External session directory changed");
   const load = /^ade load (\S+)$/.exec(command);
   const sync = command === "ade sync";
+  const executes =
+    !load && !sync && command !== "ade history" && command !== "ade models";
   const key = JSON.stringify([agent.id, provider]);
+  // Only a direct turn in a DSH-created session follows the selected
+  // environment. Linking or viewing an existing agent never adds roots.
+  const directories =
+    executes && !relay && !binding?.linked
+      ? (config.directories?.(events) ?? [])
+      : [];
+  if (executes) pool?.checkDirectories(key, directories);
   const remembered = checkpointFor(events, binding);
   const checkpoint = (id, turn) => {
     const point = position(turn);
@@ -177,7 +206,9 @@ export async function runTurn({
     pool?.drop(key);
   }
   await withPeer(
-    providers[provider],
+    !relay && !sync
+      ? selectedWorkspace(providers[provider])
+      : providers[provider],
     cwd,
     signal,
     async (peer) => {
@@ -209,9 +240,14 @@ export async function runTurn({
         throw Error("This agent cannot replay history.");
       if (peer.id && peer.id !== binding?.id)
         throw Error("ACP session mismatch");
+      if (executes) peer.additionalDirectories = directories;
       const media = plain
         ? null
         : await promptBlocks(blocks, attachments, peer.cap, signal);
+      if (config.history && !peer.mcpServers) {
+        const bridge = await historyBridge(peer).catch(() => undefined);
+        peer.mcpServers = bridge ? [bridge] : [];
+      }
       const history =
         !binding &&
         !load &&
@@ -383,12 +419,15 @@ export async function runTurn({
         stream.update(u);
       };
       const inherited = history && !native ? history.turns : [];
-      const prompt = media
-        ? inherited.length
-          ? [{ type: "text", text: branchInput(inherited, "") }, ...media]
-          : media
-        : branchInput(inherited, text);
-      const stop = await peer.prompt(prompt, signal);
+      const context = references.join("\n\n");
+      const prompt = turnInput(inherited, context, text, media);
+      peer.historyRequest = config.history;
+      let stop;
+      try {
+        stop = await peer.prompt(prompt, signal);
+      } finally {
+        peer.historyRequest = undefined;
+      }
       if (!stop?.cancelled) {
         stream.end();
         checkpoint(peer.id, { user: text, assistant, messageId });
@@ -411,13 +450,18 @@ export async function runTurn({
 }
 
 export async function apply(ctx, config = {}) {
-  const relayEnabled = installIM(ctx);
+  const im = installIM(ctx);
   const installed = Object.keys(providers);
-  const enabled = () =>
-    installed.filter((id) => config.providers?.[id]?.get() !== false);
+  const isEnabled = (id) =>
+    installed.includes(id) && config.providers?.[id]?.get() !== false;
+  const enabled = () => installed.filter(isEnabled);
   const ids = enabled();
   const isAde = (id) => ids.includes(id);
   if (!installed.length) {
+    installReferences(ctx, {
+      isAde,
+      access: config.historyAccess ?? "mentions",
+    });
     ctx.logger.warn(
       "No ACP agents configured. Set DSH_ADE_PROVIDERS or install an ACP adapter on PATH.",
     );
@@ -467,20 +511,23 @@ export async function apply(ctx, config = {}) {
   const setApprovalPolicy = await hostApprovalWriter();
   await installUsage(ctx);
   const publish = await installModes(ctx, record, (...args) =>
-    isAde(args[0]) ? catalog.discover(...args) : null,
+    isAde(args[0]) ? catalog.discover(...args, true) : null,
   );
   ctx.inject(["tools", "sessionController"], (child) => {
     child.tools.register(delegation(child, record, ids));
   });
   const syncPresets = await installPresets(ctx, providers, ids);
   const catalog = createCatalog(() => registration?.replace(ids));
+  const importing = new Set();
+  const search = installSearch(ctx, config, isEnabled);
+  installDiscovery(ctx, config, enabled, record, importing);
   const timers = new Map();
   function clear(id) {
     clearTimeout(timers.get(id));
     timers.delete(id);
   }
   ctx.on("session/event", (session, event) => {
-    if (event.type !== "model/selection") return;
+    if (event.type !== "model/selection" || importing.has(session.id)) return;
     clear(session.id);
     const { provider, model } = event.data;
     if (!isAde(provider)) return;
@@ -489,12 +536,29 @@ export async function apply(ctx, config = {}) {
       setTimeout(async () => {
         timers.delete(session.id);
         try {
+          const agent = ctx.agents.get(session.id);
+          if (
+            agent?.session !== session ||
+            agent.model.current()?.provider !== provider
+          )
+            return;
           const menu = await catalog.discover(
             provider,
             model,
             session.header.cwd,
+            ctx.agentPresets.composedPreset(agent.ctx) === provider &&
+              !session.requestHeader() &&
+              !session.header.parentSession &&
+              !im.hosted(session.id),
           );
-          if (ctx.agents.get(session.id)?.session === session)
+          const target = ctx.agents.get(session.id);
+          const current = target?.model.current();
+          if (
+            target?.session === session &&
+            current?.provider === provider &&
+            current.model === model &&
+            isAde(provider)
+          )
             publish(session, provider, menu);
         } catch (err) {
           ctx.logger.warn(
@@ -507,7 +571,13 @@ export async function apply(ctx, config = {}) {
   ctx.on("agent/pre-step", async ({ agent, modelSelection: s }, next) => {
     clear(agent.id);
     if (isAde(s.provider) && s.reasoningEffort)
-      await catalog.discover(s.provider, s.model, agent.session.header.cwd);
+      await catalog.discover(
+        s.provider,
+        s.model,
+        agent.session.header.cwd,
+        !im.hosted(agent.id) &&
+          agent.session.snapshotEvents().some(humanMessage),
+      );
     return next();
   });
   ctx.effect(() => () => {
@@ -525,9 +595,13 @@ export async function apply(ctx, config = {}) {
     };
   };
   const pool = new PeerPool();
-  ctx.on("agent/disposed", ({ agent }) => {
-    clear(agent.id);
-    installed.forEach((p) => pool.drop(JSON.stringify([agent.id, p])));
+  function release(id) {
+    clear(id);
+    installed.forEach((p) => pool.drop(JSON.stringify([id, p])));
+  }
+  ctx.on("agent/disposed", ({ agent }) => release(agent.id));
+  ctx.on("workspace/session-stop", (request) => {
+    for (const id of stoppedSessions(request)) release(id);
   });
   ctx.effect(() => () => pool.close());
   const active = new Set();
@@ -538,6 +612,15 @@ export async function apply(ctx, config = {}) {
     delegated,
     isAde,
     record,
+  });
+  const historyFor = installReferences(ctx, {
+    pool,
+    search,
+    active,
+    delegated,
+    isAde,
+    stopRead,
+    access: config.historyAccess ?? "mentions",
   });
   const adapter = {
     providerInfo: (id) => ({ id, name: providers[id].name }),
@@ -560,10 +643,25 @@ export async function apply(ctx, config = {}) {
     resolveModel: describe,
     prepareCall: (provider, model) => ({
       model: describe(provider, model),
-      stream: async function* ({ sessionId, signal, reasoningEffort }) {
+      stream: async function* ({
+        sessionId,
+        signal,
+        reasoningEffort,
+        purpose,
+      }) {
+        // A title, compaction or review can carry a live session ID too.
+        // Only a conversation request may consume that session's user step.
+        if (purpose !== undefined)
+          throw Error(
+            "Choose a DSH model for auxiliary tasks. ADE agents run session turns only.",
+          );
+        const relay = await im.relay(sessionId, provider);
+        signal.throwIfAborted();
         const agent = ctx.agents.get(sessionId);
         if (!agent || active.has(sessionId))
           throw Error("Session unavailable or busy");
+        if (relay && ctx.agentPresets.composedPreset(agent.ctx) !== provider)
+          throw Error("IM agent preset changed.");
         active.add(sessionId);
         const external = bindingFor(agent, provider)?.id;
         const lock = external ? JSON.stringify([provider, external]) : null;
@@ -607,6 +705,9 @@ export async function apply(ctx, config = {}) {
           reasoningEffort,
           config: {
             isEnabled: isAde,
+            history: historyFor(agent, lifetime),
+            directories: (events) =>
+              sessionDirectories(ctx, agent.session, events),
             forkContext: config.forkContext.get(),
             showToolDetails: config.showToolDetails.get(),
           },
@@ -615,9 +716,7 @@ export async function apply(ctx, config = {}) {
           approve,
           record,
           attachments: ctx.attachments,
-          relay:
-            ctx.agentPresets.composedPreset(agent.ctx) === provider &&
-            relayEnabled(agent.id, provider),
+          relay,
           publish,
           write: (text, type = "text") => output.write({ text, type }),
           catalog: (...args) => catalog.update(provider, ...args),

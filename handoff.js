@@ -1,3 +1,4 @@
+import { sessionParams } from "./acp.js";
 import {
   positionType,
   locate,
@@ -118,8 +119,7 @@ export async function openBranch(peer, history) {
     return false;
   const { sessionId: id } = await peer.rpc.unstable_forkSession({
     sessionId: history.parent,
-    cwd: peer.cwd,
-    mcpServers: [],
+    ...sessionParams(peer),
   });
   if (!id || id === history.parent)
     throw Error("Agent did not create an independent branch");

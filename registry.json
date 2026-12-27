@@ -280,8 +280,7 @@
       "Qwen Code",
       "qwen",
       [
-        "--acp",
-        "--experimental-skills"
+        "--acp"
       ]
     ],
     [

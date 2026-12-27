@@ -1,4 +1,5 @@
 import { providers, withPeer } from "./acp.js";
+import { stoppedSessions } from "./workspace.js";
 import { bindingFor, bindingType } from "./records.js";
 import {
   humanMessage,
@@ -46,21 +47,19 @@ export function checkpointFor(events, binding) {
 export function unseen(rows, point) {
   const at = locate(rows, point);
   if (at < 0) return [];
-  const result = [];
-  for (const row of rows.slice(at + 1)) {
-    if (!row.assistant?.trim()) break;
-    result.push(row);
-  }
-  return result;
+  return completed(rows.slice(at + 1));
 }
 
-function completed(rows) {
-  const end = rows.findIndex((row) => !row.assistant?.trim());
-  return end < 0 ? rows : rows.slice(0, end);
+// Native threads can interleave context-only records and cancelled requests
+// with real exchanges. Only show pairs with an answer, including after reload.
+export function completed(rows) {
+  return rows.filter((row) => row.assistant?.trim());
 }
 
 export function replayRanges(events, binding, rows) {
   const history = Object.create(null);
+  // One replay can contain many saved boundaries. Hash each answer at most once.
+  const digests = new Map();
   for (const { type, data: d } of events) {
     if (
       type !== positionType ||
@@ -71,10 +70,10 @@ export function replayRanges(events, binding, rows) {
       d.id !== binding.id
     )
       continue;
-    const first = d.after ? locate(rows, d.after) + 1 : 0;
-    const last = locate(rows, d);
+    const first = d.after ? locate(rows, d.after, digests) + 1 : 0;
+    const last = locate(rows, d, digests);
     if ((d.after && !first) || last < first) continue;
-    history[d.commandId] = rows.slice(first, last + 1);
+    history[d.commandId] = completed(rows.slice(first, last + 1));
   }
   return history;
 }
@@ -87,7 +86,29 @@ export async function installRefresh(
   // contain provider data. Never return transcripts as command result text.
   const previews = new Map();
   const choices = new Map();
+  // Retain a few small views for quick back-navigation. No disk cache, no
+  // open ACP writer. Reopening still checks the original conversation.
+  const recent = new Map();
+  function forget(id) {
+    clearTimeout(recent.get(id)?.timer);
+    recent.delete(id);
+  }
   ctx.on?.("agent/disposed", ({ agent }) => {
+    const view = previews.get(agent.id);
+    forget(agent.id);
+    if (view?.history && !view.lockedAt && !view.issue) {
+      let size = 0;
+      for (const range of Object.values(view.history)) {
+        for (const r of range)
+          size +=
+            r.user.length + r.assistant.length + (r.reasoning?.length ?? 0);
+      }
+      if (size && size <= 1_000_000) {
+        if (recent.size >= 4) forget(recent.keys().next().value);
+        const timer = setTimeout(() => forget(agent.id), 120000).unref();
+        recent.set(agent.id, { view, timer });
+      }
+    }
     previews.delete(agent.id);
     choices.delete(agent.id);
   });
@@ -122,28 +143,67 @@ export async function installRefresh(
     wire: {
       summary: false,
       viewSchema: schema.extend({
+        lockedAt: z.string().optional(),
+        issue: z.enum(["empty", "unavailable"]).optional(),
         history: z
           .record(
             z.string(),
-            z.array(z.object({ user: z.string(), assistant: z.string() })),
+            z.array(
+              z.object({
+                user: z.string(),
+                assistant: z.string(),
+                image: z.boolean().optional(),
+                reasoning: z.string().optional(),
+              }),
+            ),
           )
           .optional(),
         choices: z
           .array(z.object({ id: z.string(), label: z.string() }))
           .optional(),
       }),
-      view: (state) => ({
-        ...state,
-        history: previews.get(state.owner),
-        choices: state.providers.length
-          ? undefined
-          : choices.get(state.owner)?.items,
-      }),
+      view: (state) => {
+        const preview =
+          previews.get(state.owner) ?? recent.get(state.owner)?.view;
+        const visible =
+          preview &&
+          state.providers.includes(preview.provider) &&
+          isAde(preview.provider)
+            ? preview
+            : undefined;
+        return {
+          ...state,
+          history: visible?.history,
+          lockedAt: visible?.lockedAt,
+          issue: visible?.issue,
+          choices: state.providers.length
+            ? undefined
+            : choices.get(state.owner)?.items,
+        };
+      },
     },
   });
   const reads = new Map();
+  ctx.on?.("workspace/session-stop", async (request) => {
+    const ids = new Set(stoppedSessions(request));
+    for (const id of ids) {
+      forget(id);
+      previews.delete(id);
+      choices.delete(id);
+    }
+    const pending = [];
+    for (const { agent, controller, task } of reads.values()) {
+      if (!ids.has(agent.id)) continue;
+      controller.abort();
+      pending.push(task);
+    }
+    await Promise.allSettled(pending);
+  });
   const lifetime = new AbortController();
-  ctx.effect(() => () => lifetime.abort());
+  ctx.effect(() => () => {
+    lifetime.abort();
+    for (const id of recent.keys()) forget(id);
+  });
   ctx.commands.register({
     name: "ade-resume",
     description: "Choose an existing conversation in this project",
@@ -196,6 +256,15 @@ export async function installRefresh(
       const binding = bindingFor(agent, provider);
       if (!binding || binding.cwd !== agent.session.header.cwd) return ok;
       const lock = JSON.stringify([provider, binding.id]);
+      const pending = reads.get(lock);
+      if (pending && pending.agent !== agent && pending.agent.id === agent.id) {
+        // The previous view was disposed during a load. Its stale result
+        // cannot publish into this new agent instance.
+        pending.controller.abort();
+        await pending.task;
+        if (signal.aborted || !idle() || ctx.agents.get(agent.id) !== agent)
+          return ok;
+      }
       if (delegated.has(lock) || reads.has(lock)) return ok;
       const point = checkpointFor(agent.session.snapshotEvents(), binding);
       if (!point && !binding.linked) return ok;
@@ -210,26 +279,39 @@ export async function installRefresh(
         AbortSignal.timeout(15000),
       ]);
       pool.drop(key);
+      const previous = previews.get(agent.id) ?? recent.get(agent.id)?.view;
+      if (previous?.provider === provider) previews.set(agent.id, previous);
+      forget(agent.id);
+      // session/load has delivered the complete replay before session/close
+      // starts. Publish now, but keep the read lock until the writer exits.
+      const ready = Promise.withResolvers();
       const task = withPeer(
         providers[provider],
         binding.cwd,
         stop,
         async (peer) => {
-          if (!peer.cap.loadSession) return [];
-          return replaySession(peer, binding.id);
+          if (!peer.cap.loadSession) throw Error("Replay unavailable");
+          ready.resolve(
+            await replaySession(peer, binding.id, { presentation: true }),
+          );
         },
-      );
-      reads.set(lock, { task, controller });
+      )
+        .catch(ready.reject)
+        .finally(() => reads.delete(lock));
+      reads.set(lock, { task, controller, agent });
       try {
-        const rows = await task;
+        const rows = await ready.promise;
         if (
-          !rows.length ||
           !idle() ||
           stop.aborted ||
           delegated.has(lock) ||
           ctx.agents.get(agent.id) !== agent
         )
           return ok;
+        if (!rows.length) {
+          previews.set(agent.id, { provider, issue: "empty" });
+          return ok;
+        }
         const updates = point ? unseen(rows, point) : completed(rows);
         const history = replayRanges(
           agent.session.snapshotEvents(),
@@ -255,14 +337,38 @@ export async function installRefresh(
               : {}),
           });
         }
-        previews.set(agent.id, history);
+        previews.set(agent.id, {
+          provider,
+          history,
+          ...(binding.linked && !Object.keys(history).length
+            ? { issue: completed(rows).length ? "unavailable" : "empty" }
+            : {}),
+        });
         return ok;
       } catch (error) {
+        if (
+          !stop.aborted &&
+          error.cause?.data?.reason === "thread_active_writer" &&
+          ctx.agents.get(agent.id) === agent
+        )
+          previews.set(agent.id, {
+            ...previews.get(agent.id),
+            provider,
+            lockedAt: commandId,
+          });
+        else if (
+          !controller.signal.aborted &&
+          ctx.agents.get(agent.id) === agent
+        )
+          previews.set(agent.id, {
+            ...previews.get(agent.id),
+            provider,
+            issue: "unavailable",
+            lockedAt: undefined,
+          });
         if (!stop.aborted && !error.cause?.data?.reason)
           ctx.logger.warn("Agent history unavailable for " + provider);
         return ok;
-      } finally {
-        reads.delete(lock);
       }
     },
   });

@@ -56,6 +56,18 @@ export async function permission(req, approve) {
   };
 }
 
+// Only peers advertising the ACP capability may receive additional roots.
+// Pure history reads and model probes never set a workspace on their peer.
+export function sessionParams(peer) {
+  const params = { cwd: peer.cwd, mcpServers: peer.mcpServers ?? [] };
+  if (
+    peer.cap.sessionCapabilities?.additionalDirectories &&
+    peer.additionalDirectories?.length
+  )
+    params.additionalDirectories = peer.additionalDirectories;
+  return params;
+}
+
 export class Peer {
   constructor({ command, args = [], env: extra = {} }, cwd) {
     this.cwd = cwd;
@@ -182,7 +194,7 @@ export class Peer {
     return sessions.filter((s) => s.cwd === this.cwd);
   }
   async open(id) {
-    const params = { cwd: this.cwd, mcpServers: [] };
+    const params = sessionParams(this);
     if (id && !this.cap.loadSession && !this.cap.sessionCapabilities?.resume)
       throw Error(
         "This agent cannot resume sessions. Start a new conversation.",
@@ -207,6 +219,16 @@ export class Peer {
         result = await request();
       }
     } catch (error) {
+      if (
+        error.code === -32600 &&
+        typeof error.data?.workspacePath === "string" &&
+        /Workspace Trust Required/i.test(error.message)
+      ) {
+        throw Error(
+          "Cursor needs workspace trust. Open Cursor Agent in this directory to confirm trust, then try again. No message was sent.",
+          { cause: error },
+        );
+      }
       if (error.data?.reason === "thread_active_writer")
         throw Error(
           "Codex is open in another client. Close that thread there, then retry here. No message was sent.",
@@ -232,8 +254,7 @@ export class Peer {
   }
   async setMode(value) {
     const mode = this.mode;
-    if (!mode?.values.includes(value))
-      throw Error("Unsupported ACP mode");
+    if (!mode?.values.includes(value)) throw Error("Unsupported ACP mode");
     if (mode.current === value) return;
     if (mode.id) {
       const response = await this.rpc.setSessionConfigOption({
@@ -312,6 +333,22 @@ export class Peer {
 
 export class PeerPool {
   peers = new Map();
+  // ACP sets roots when opening a session, never on a prompt. Do not reuse
+  // a running peer with stale access after a workspace folder is removed.
+  checkDirectories(key, directories) {
+    const peer = this.peers.get(key);
+    if (
+      !peer?.id ||
+      !peer.cap.sessionCapabilities?.additionalDirectories ||
+      JSON.stringify(peer.additionalDirectories ?? []) ===
+        JSON.stringify(directories)
+    )
+      return;
+    if (peer.busy) throw Error("ACP session is busy");
+    if (!peer.cap.loadSession && !peer.cap.sessionCapabilities.resume)
+      throw Error("Workspace folders changed. This agent needs a new session.");
+    this.drop(key);
+  }
   drop(key) {
     const peer = this.peers.get(key);
     if (!peer) return;

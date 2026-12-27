@@ -12,9 +12,21 @@ window.__ModuleLoader__.load({
       useRef,
     } = require("react");
     const {
+      Button,
+      Tooltip,
+      IconCopyOutlineRegular,
+      IconCheckOutlineRegular,
+      useClipboardCopy,
       Menu,
       Switch,
     } = require("@deepseek-ai/dsh-client-ui-primitives/client");
+    // Follow the host picker’s Cordis service keys on both DSH generations.
+    const {
+      inject: modelServices,
+    } = require("@deepseek-ai/dsh-client-ui-model-selection/client");
+    const remoteServices = modelServices?.includes?.("remote:session")
+      ? ["remote:commands", "remote:session"]
+      : ["remote.commands", "remote.session"];
     const button = {
       border: 0,
       background: "transparent",
@@ -305,17 +317,23 @@ window.__ModuleLoader__.load({
     }
     // DSH exposes the picker and workspace browser as slots, but not their
     // individual menu items. Keep native state, actions, translations and layout.
-    function decorate(ctx, name, wrap) {
+    function decorate(ctx, name, wrap, id) {
       ctx.slots.inject(name, () => {
         let dispose, stop;
         function attach() {
-          const original = ctx.slots.entriesOfSlot(name)[0];
-          if (!original || typeof original.component !== "function") return;
+          const original = ctx.slots
+            .entriesOfSlot(name)
+            .find((entry) => !id || entry.options.id === id);
+          if (
+            !original ||
+            (typeof original.component !== "function" &&
+              original.component?.$$typeof !== Symbol.for("react.memo"))
+          )
+            return;
           stop?.();
           const { inject, store, locale, component } = original;
-          // The workspace entry owns its nested slots. A second registration
-          // cannot render those outlets. Keep this decorator on that entry.
-          if (original.children) {
+          // Keep nested outlets and individual items of multi-entry slots in place.
+          if (original.children || id) {
             if (
               !Object.getOwnPropertyDescriptor(original, "component")?.writable
             )
@@ -353,12 +371,23 @@ window.__ModuleLoader__.load({
           ? last
           : preset;
     }
+    // Only merge the two entries in the picker and sidebar. Stored presets,
+    // models, permissions and ACP session IDs remain owned by the original CLI.
+    function offersBuild(options) {
+      return options?.some((o) => o.id === "ade-grok" && !o.broken);
+    }
+    function filterMode(mode, build) {
+      return build && mode === "ade-cursor" ? "ade-grok" : mode;
+    }
     function withIcons(Seat) {
       return function NewSession(props) {
         const picker = Seat(props);
         const state = picker?.props?.state;
         if (!state?.options) return picker;
-        const options = state.options.map((option) => {
+        const offered = offersBuild(state.options)
+          ? state.options.filter((o) => o.id !== "ade-cursor")
+          : state.options;
+        const options = offered.map((option) => {
           if (!option.id.startsWith("ade-")) return option;
           const name = option.name ?? option.id.slice(4);
           return {
@@ -488,10 +517,13 @@ window.__ModuleLoader__.load({
             };
             // History can include internal jobs and uninstalled plugins.
             // Use the live roster for membership and order, never for hiding rows.
+            const build = offersBuild(options);
             const modes = useMemo(() => {
-              const used = new Set(list.ids.map((id) => modeOf(list, id)));
+              const used = new Set(
+                list.ids.map((id) => filterMode(modeOf(list, id), build)),
+              );
               return options?.filter(({ id }) => used.has(id)) ?? [];
-            }, [list, options]);
+            }, [list, options, build]);
             const active = modes.find(({ id }) => id === selected);
             const filter = active?.id ?? "";
             useEffect(() => {
@@ -499,13 +531,15 @@ window.__ModuleLoader__.load({
             }, [selected, active]);
             const subset = useMemo(() => {
               if (!filter) return list;
-              const ids = list.ids.filter((id) => modeOf(list, id) === filter);
+              const ids = list.ids.filter(
+                (id) => filterMode(modeOf(list, id), build) === filter,
+              );
               return {
                 ...list,
                 ids,
                 byId: Object.fromEntries(ids.map((id) => [id, list.byId[id]])),
               };
-            }, [filter, list]);
+            }, [filter, list, build]);
             const tree = Browser(props);
             if (
               !tree?.props.children?.some?.(
@@ -527,6 +561,49 @@ window.__ModuleLoader__.load({
                   filter,
                   setFilter,
                   labels,
+                });
+              }
+              if (p.remote && p.query && p.useSessions) {
+                // Keep the host's live query, pagination and completion flags.
+                // A previous stream can still be visible during the debounce.
+                const useSessions = (select) =>
+                  p.useSessions(() => select(subset));
+                const q = p.query.trim().toLowerCase();
+                if (
+                  !q ||
+                  p.remote.query !== p.query ||
+                  !Array.isArray(p.remote.items)
+                )
+                  return cloneElement(node, { useSessions });
+                const items = [...p.remote.items];
+                const seen = new Set(items.map((item) => item.sessionId));
+                const names = new Map(
+                  (options ?? []).map((mode) => [mode.id, display(mode)]),
+                );
+                for (const id of subset.ids) {
+                  if (seen.has(id)) continue;
+                  const mode = modeOf(subset, id);
+                  const path = subset.byId[id]?.cwd;
+                  const fields = [
+                    names.get(mode),
+                    names.get(filterMode(mode, build)),
+                    path,
+                  ];
+                  const snippet = fields.find((text) =>
+                    text?.toLowerCase().includes(q),
+                  );
+                  if (snippet) {
+                    const start = snippet.toLowerCase().indexOf(q);
+                    items.push({
+                      sessionId: id,
+                      snippet,
+                      highlights: [{ start, end: start + q.length }],
+                    });
+                  }
+                }
+                return cloneElement(node, {
+                  remote: { ...p.remote, items },
+                  useSessions,
                 });
               }
               if (!filter) return;
@@ -575,14 +652,140 @@ window.__ModuleLoader__.load({
                   ...(workspaces ? { workspaces } : {}),
                 });
               }
-              if (p.remote && p.query && p.useSessions)
-                return cloneElement(node, {
-                  useSessions: (select) => p.useSessions(() => select(subset)),
-                });
             });
           },
       );
     }
+
+    // DSH bundles file and session suggestions in one source. Preserve its
+    // scoring, wire format, path drill-down and insertion behavior.
+    function referenceOrder(ctx) {
+      ctx.inject(["inputTriggers"], (scope) => {
+        let timer,
+          restore,
+          attempts = 0;
+        function attach() {
+          const src = scope.inputTriggers.live?.sources?.find?.(
+            (s) => s.trigger === "@" && s.name === "reference",
+          );
+          if (!src) {
+            if (++attempts < 40) timer = setTimeout(attach, 125);
+            return;
+          }
+          if (!Object.getOwnPropertyDescriptor(src, "candidates")?.writable)
+            return;
+          const original = src.candidates;
+          async function ordered(session, request) {
+            const q = request.query ?? "";
+            if (request.quoted || request.drilled || /^(?:\.|~|[/\\])/.test(q))
+              return original.call(this, session, request);
+            const only = q.startsWith("@");
+            const rows = await original.call(
+              this,
+              session,
+              only ? { ...request, query: q.slice(1) } : request,
+            );
+            const sessions = [],
+              files = [];
+            for (const row of rows)
+              (row.icon === "session" ? sessions : files).push(row);
+            if (only) return sessions;
+            if (!sessions.length || !files.length) return rows;
+            // Keep files close at hand even for bare @ in a large workspace.
+            return [...sessions.slice(0, 3), ...files, ...sessions.slice(3)];
+          }
+          src.candidates = ordered;
+          restore = () => {
+            if (src.candidates === ordered) src.candidates = original;
+          };
+        }
+        attach();
+        scope.effect(() => () => {
+          clearTimeout(timer);
+          restore?.();
+        });
+      });
+    }
+    // ACP already ran these operations. Never turn a display record into a
+    // DSH tool-call block, which the host loop would execute a second time.
+    function toolRows(Body) {
+      return function Activity(props) {
+        const text = props.text;
+        if (!text?.includes(" · ACP #")) return h(Body, props);
+        const calls = new Map(),
+          parts = [];
+        const prose = (s) => {
+          if (s.trim())
+            parts.push(
+              h(Body, { ...props, key: parts.length, text: s, rawText: s }),
+            );
+        };
+        let at = 0;
+        for (const match of text.matchAll(
+          /^· \x60([^\n\x60]+)\x60 (pending|in_progress|completed|failed) · ACP #(\d+)(?:\n\x60\x60\x60text\n([^\x60]*)\n\x60\x60\x60)?$/gm,
+        )) {
+          prose(text.slice(at, match.index));
+          at = match.index + match[0].length;
+          const [, title, status, id, preview] = match;
+          let call = calls.get(id);
+          if (!call) {
+            call = { previews: [] };
+            parts.push(call);
+            calls.set(id, call);
+          }
+          call.title = title;
+          call.status = status;
+          if (preview) call.previews.push(preview);
+        }
+        if (!calls.size) return h(Body, props);
+        prose(text.slice(at));
+        return h(
+          "div",
+          null,
+          parts.map((item, i) => {
+            if (!item.previews) return item;
+            const details = item.previews.length > 0;
+            return h(
+              details ? "details" : "div",
+              {
+                key: i,
+                "data-ade-tool": item.status,
+                style: { margin: "6px 0", overflowWrap: "anywhere" },
+              },
+              h(
+                details ? "summary" : "div",
+                { style: { cursor: details ? "pointer" : undefined } },
+                h("span", null, item.title),
+                h(
+                  "small",
+                  {
+                    style: {
+                      marginLeft: 8,
+                      color: "var(--dsw-alias-label-secondary)",
+                    },
+                  },
+                  item.status.replaceAll("_", " "),
+                ),
+              ),
+              details &&
+                h(
+                  "pre",
+                  {
+                    style: {
+                      whiteSpace: "pre-wrap",
+                      fontSize: "0.92em",
+                      maxHeight: 240,
+                      overflow: "auto",
+                    },
+                  },
+                  item.previews.join("\n"),
+                ),
+            );
+          }),
+        );
+      };
+    }
+
     function Models(props) {
       const { directory: d, locked } = props;
       const state = stateFor(d),
@@ -614,14 +817,20 @@ window.__ModuleLoader__.load({
       const groups = (q) =>
         visible.flatMap((g) => {
           const list = g.models.filter((m) =>
-            (g.name + " " + m.name + " " + m.id)
+            (g.name + " " + g.id + " " + m.name + " " + m.id)
               .toLowerCase()
               .includes(q.trim().toLowerCase()),
           );
           return list.length
             ? [
                 ...(visible.length > 1
-                  ? [{ type: "label", id: g.id, text: g.name }]
+                  ? [
+                      {
+                        type: "label",
+                        id: g.id,
+                        text: g.name,
+                      },
+                    ]
                   : []),
                 ...list.map((m) => ({ id: key(g.id, m.id), label: m.name })),
               ]
@@ -690,19 +899,239 @@ window.__ModuleLoader__.load({
           }),
       );
     }
-    function Updates({ node, useProjection }) {
-      const history = useProjection("adeBindings")?.history;
-      const live = history?.[node.commandId];
-      if (live) return h(Transcript, { rows: live });
-      if (!node.outcome?.text || node.outcome.kind !== "success") return null;
-      let rows;
+    function replayRows(node, bindings) {
+      const live = bindings?.history?.[node.commandId];
+      if (live) return live;
+      // Older versions stored JSON in the refresh result.
+      if (!node.outcome?.text || node.outcome.kind !== "success") return;
       try {
-        rows = JSON.parse(node.outcome.text);
-      } catch {
-        return null;
+        const rows = JSON.parse(node.outcome.text);
+        if (Array.isArray(rows))
+          return rows.filter(
+            (row) =>
+              typeof row?.user === "string" &&
+              typeof row.assistant === "string",
+          );
+      } catch {}
+    }
+    const canCopy =
+      Button &&
+      Tooltip &&
+      IconCopyOutlineRegular &&
+      IconCheckOutlineRegular &&
+      useClipboardCopy;
+    function ReplayCopy({ node, t }) {
+      const { copied, onCopy } = useClipboardCopy(node.data.text);
+      const label = t(copied ? "copied" : "copy");
+      return h(
+        Tooltip,
+        { label, side: "bottom" },
+        h(Button, {
+          size: "sm",
+          "aria-label": label,
+          onClick: onCopy,
+          icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, {
+            size: 16,
+          }),
+          style: {
+            color: "var(--dsw-alias-label-tertiary)",
+            marginLeft: -6,
+            padding: 6,
+          },
+        }),
+      );
+    }
+    // DSH pages its own log by event count. A single linked range can
+    // represent hundreds of exchanges, so page its rendered nodes as well.
+    const replayPage = 40;
+    function HistoryStatus({ node, t }) {
+      const [expired, setExpired] = useState(false);
+      useEffect(() => {
+        if (node.data.issue) return;
+        const timer = setTimeout(() => setExpired(true), 16000);
+        return () => clearTimeout(timer);
+      }, [node.data.issue]);
+      return h(
+        "div",
+        {
+          role: "status",
+          style: {
+            color: "var(--dsw-alias-label-secondary)",
+            fontSize: 13,
+            padding: "10px 0",
+          },
+        },
+        t(
+          node.data.issue ??
+            (expired ? "unavailableHistory" : "loadingHistory"),
+        ),
+      );
+    }
+    function Earlier({ node, t }) {
+      return h(
+        "div",
+        { style: { textAlign: "center" } },
+        h(Button, { size: "sm", onClick: node.data.more }, t("chat.loadOlder")),
+      );
+    }
+    // Render a linked range in place of its refresh marker, at the original
+    // position between local turns. Only the view changes. These rows have no
+    // durable message IDs or turn boundaries for edit, retry, or fork actions.
+    function replayFlow(Flow) {
+      function LinkedFlow(props) {
+        const bindings = props.useProjection("adeBindings");
+        const store = props.useChat((chat) => chat.nodes);
+        const [pages, setPages] = useState({});
+        const replay = useMemo(() => {
+          if (
+            !bindings?.providers?.length ||
+            !store?.get ||
+            !Array.isArray(props.entries)
+          )
+            return;
+          const nodes = new Map(),
+            entries = [];
+          let link;
+          for (const entry of props.entries) {
+            const marker = entry.kind === "node" && store.get(entry.key);
+            // Discovery creates a completed, zero-step first turn so DSH will
+            // list the link. Its elapsed time is unrelated to agent activity.
+            if (
+              marker?.kind === "turn-process" &&
+              marker.data.turn === 1 &&
+              marker.location?.turn?.steps?.length === 0 &&
+              marker.location.turn.end?.data.reason.kind === "completed"
+            ) {
+              link = marker;
+              continue;
+            }
+            const command = marker?.kind === "command" && marker.data;
+            const rows =
+              command?.name === "ade-refresh" &&
+              command.commandId !== bindings.lockedAt &&
+              replayRows(command, bindings);
+            if (!rows?.length) {
+              entries.push(entry);
+              continue;
+            }
+            function add(index, kind, data, groupPart) {
+              const key = JSON.stringify([
+                "dsh-ade",
+                entry.key,
+                index,
+                kind,
+                groupPart,
+              ]);
+              nodes.set(key, {
+                key,
+                id: key,
+                kind,
+                data,
+                target: "chat",
+                visibility: "visible",
+                anchorSeq: marker.anchorSeq,
+                location: { kind: "session" },
+              });
+              entries.push({ kind: "node", key, groupPart });
+            }
+            const count = pages[command.commandId] ?? replayPage;
+            const start = Button ? Math.max(0, rows.length - count) : 0;
+            if (start)
+              add(-1, "ade-earlier", {
+                more: () =>
+                  setPages((prev) => ({
+                    ...prev,
+                    [command.commandId]: count + replayPage,
+                  })),
+              });
+            for (let i = start; i < rows.length; i++) {
+              const row = rows[i];
+              const text = row.user || (row.image ? "[Image]" : "");
+              if (text)
+                add(i, "user", {
+                  kind: "user",
+                  source: { kind: "user" },
+                  content: [{ type: "text", text }],
+                });
+              if (typeof row.reasoning === "string" && row.reasoning.trim())
+                add(
+                  i,
+                  "assistant-step",
+                  {
+                    status: "settled",
+                    blocks: [{ kind: "reasoning", text: row.reasoning }],
+                  },
+                  "reasoning",
+                );
+              add(
+                i,
+                "assistant-step",
+                {
+                  status: "settled",
+                  blocks: [{ kind: "text", text: row.assistant }],
+                },
+                "response",
+              );
+              if (canCopy) add(i, "ade-copy", { text: row.assistant });
+            }
+          }
+          if (!nodes.size && !link) return;
+          if (
+            link &&
+            (!nodes.size || bindings.issue) &&
+            !bindings.lockedAt &&
+            !bindings.busy
+          ) {
+            const key = JSON.stringify(["dsh-ade", link.key, "status"]);
+            nodes.set(key, {
+              ...link,
+              key,
+              id: key,
+              kind: "ade-history-status",
+              location: { kind: "session" },
+              data: {
+                issue: nodes.size
+                  ? "staleHistory"
+                  : bindings.issue === "empty"
+                    ? "emptyHistory"
+                    : bindings.issue
+                      ? "unavailableHistory"
+                      : undefined,
+              },
+            });
+            entries.unshift({ kind: "node", key });
+          }
+          // Preserve DSH's hook subscriptions even for view-only keys.
+          return {
+            entries,
+            useChatNode(key, select) {
+              const live = props.useChatNode(key, select);
+              const node = nodes.get(key);
+              return node ? (select ? select(node) : node) : live;
+            },
+          };
+        }, [bindings, store, props.entries, props.useChatNode, pages]);
+        return h(Flow, replay ? { ...props, ...replay } : props);
       }
-      if (!Array.isArray(rows)) return null;
-      return h(Transcript, { rows });
+      return function Chat(props) {
+        return h(
+          props.useProjection && props.useChat && props.useChatNode
+            ? LinkedFlow
+            : Flow,
+          props,
+        );
+      };
+    }
+    function Updates({ node, useProjection }) {
+      const bindings = useProjection("adeBindings");
+      if (bindings?.lockedAt === node.commandId)
+        return h(
+          "p",
+          { role: "status" },
+          "This session is open in another client. Close it there, then return here to reload its history.",
+        );
+      const rows = replayRows(node, bindings);
+      return rows ? h(Transcript, { rows }) : null;
     }
     function Transcript({ rows }) {
       return h(
@@ -757,7 +1186,7 @@ window.__ModuleLoader__.load({
               opened.current = key;
               latest.current().catch(() => {});
             }
-          }, 300);
+          }, 0);
         }
         window.addEventListener("focus", schedule);
         document.addEventListener("visibilitychange", schedule);
@@ -818,8 +1247,20 @@ window.__ModuleLoader__.load({
     }
     const settingsCopy = {
       en: {
+        loadingHistory: "Loading history from the agent…",
+        emptyHistory: "The agent returned no completed messages.",
+        unavailableHistory:
+          "History unavailable. Check the agent and reopen this session.",
+        staleHistory:
+          "Couldn’t refresh history. Showing the last available messages.",
         agents: "Available agents",
         behavior: "Session settings",
+        scope: "History access",
+        scopeHint:
+          "Choose what agents can read through ADE. All sessions includes DSH and linked agent conversations across projects. Results can be sent to the current model.",
+        mentions: "Explicit mentions",
+        workspace: "Same directory",
+        all: "All sessions",
         enabled: "{count} of {total} enabled",
         hint: "Changes apply to new sessions. Re-enable an agent to continue its existing sessions.",
         none: "No agents found",
@@ -827,29 +1268,51 @@ window.__ModuleLoader__.load({
           "Install an ACP adapter on your PATH, sign in to the agent, then restart DSH. For a custom command, edit ~/.config/dsh-ade/providers.json.",
         restart:
           "Restart DSH after installing an adapter or changing providers.json.",
+        discovery: "Discover existing sessions",
+        discoveryHint:
+          "Link titled conversations from enabled agents across local projects on startup and when session files change. Titles and project paths become visible in DSH.",
+        searchLinked: "Search linked conversations",
+        searchLinkedHint:
+          "Include questions and replies from supported local histories in sidebar search. History access limits what agents can find. Temporary filters store no message text.",
         history: "Share history with branches",
         historyHint:
           "A new branch can inherit earlier messages and answers, including sensitive text.",
         previews: "Save tool previews",
         previewsHint:
-          "Keep short excerpts of command output and file changes in the conversation. They may contain sensitive data.",
+          "Tool names and status are always shown. Save short output and diff excerpts for expansion. They may contain sensitive data.",
         unavailable: "Agent settings are unavailable.",
         retry: "Could not save settings. Refresh and try again.",
       },
       zh: {
+        loadingHistory: "正在从智能体加载历史会话…",
+        emptyHistory: "智能体未返回已完成的消息。",
+        unavailableHistory: "历史会话暂时不可用，请检查智能体后重新打开会话。",
+        staleHistory: "未能刷新历史记录，当前显示上次加载的消息。",
         agents: "可用智能体",
         behavior: "会话设置",
+        scope: "历史检索范围",
+        scopeHint:
+          "控制智能体通过 ADE 可读取的会话。全部会话包含跨工作目录的 DSH 和关联智能体会话，读取结果可能发送给当前模型。",
+        mentions: "仅显式引用",
+        workspace: "同一工作目录",
+        all: "全部会话",
         enabled: "已启用 {count} / {total}",
         hint: "开关决定新会话可选的智能体。重新启用后，可以继续原有会话。",
         none: "未找到可用的智能体",
         setup:
           "请安装可从 PATH 运行的 ACP 适配器，登录对应智能体后重启 DSH。如需自定义启动命令，请编辑 ~/.config/dsh-ade/providers.json。",
         restart: "安装适配器或修改 providers.json 后，请重启 DSH。",
+        discovery: "自动发现已有会话",
+        discoveryHint:
+          "启动时自动关联已有会话，监听支持的会话目录，并定期补查。标题和项目路径会显示在 DSH 中。",
+        searchLinked: "搜索外部会话正文",
+        searchLinkedHint:
+          "在已关联的本地历史中搜索提问和答复。临时索引不保存正文，智能体仍受历史检索范围限制。",
         history: "向分支共享历史",
         historyHint: "允许新分支继承之前的消息和回答，其中可能包含敏感内容。",
         previews: "保存工具预览",
         previewsHint:
-          "在会话中保留简短的命令输出和文件变更片段，其中可能包含敏感信息。",
+          "始终显示工具名称与状态。开启后可展开查看保存的输出和文件变更片段，可能含敏感信息。",
         unavailable: "暂时无法读取智能体设置。",
         retry: "保存失败，请刷新后重试。",
       },
@@ -883,7 +1346,7 @@ window.__ModuleLoader__.load({
           wait(false);
         }
       }
-      const row = (label, path, checked, note) =>
+      const row = (label, path, checked, note, control) =>
         h(
           "div",
           {
@@ -908,12 +1371,14 @@ window.__ModuleLoader__.load({
                 note,
               ),
           ),
-          h(Switch, {
-            label,
-            checked,
-            disabled: busy || !state.writable,
-            onChange: (v) => change(path, v),
-          }),
+          control
+            ? h("span", { style: { flexShrink: 0 } }, control)
+            : h(Switch, {
+                label,
+                checked,
+                disabled: busy || !state.writable,
+                onChange: (v) => change(path, v),
+              }),
         );
       const providers = Object.entries(value.providers ?? {});
       const count = providers.filter(([, on]) => on).length;
@@ -962,6 +1427,35 @@ window.__ModuleLoader__.load({
           t(providers.length ? "restart" : "setup"),
         ),
         h("h3", { style: { ...title, marginTop: 26 } }, t("behavior")),
+        row(
+          t("discovery"),
+          ["autoDiscover"],
+          value.autoDiscover,
+          t("discoveryHint"),
+        ),
+        row(
+          t("searchLinked"),
+          ["searchLinked"],
+          value.searchLinked,
+          t("searchLinkedHint"),
+        ),
+        row(
+          t("scope"),
+          ["historyAccess"],
+          null,
+          t("scopeHint"),
+          h(Picker, {
+            label: t("scope"),
+            value: t(value.historyAccess ?? "mentions"),
+            selected: value.historyAccess ?? "mentions",
+            locked: busy || !state.writable,
+            items: ["mentions", "workspace", "all"].map((id) => ({
+              id,
+              label: t(id),
+            })),
+            choose: (id) => change(["historyAccess"], id),
+          }),
+        ),
         row(t("history"), ["forkContext"], value.forkContext, t("historyHint")),
         row(
           t("previews"),
@@ -979,8 +1473,7 @@ window.__ModuleLoader__.load({
         "sessions",
         "modelDirectories",
         "remote",
-        "remote.commands",
-        "remote.session",
+        ...remoteServices,
       ],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register("dsh-ade.settings", settingsCopy));
@@ -1026,7 +1519,11 @@ window.__ModuleLoader__.load({
           ),
         );
         decorate(ctx, "conversation.hero.agentPreset", withIcons);
+        decorate(ctx, "conversation.chat.flow", replayFlow);
+        decorate(ctx, "conversation.input.left", withIcons, "agent-preset");
         installSidebar(ctx);
+        referenceOrder(ctx);
+        decorate(ctx, "conversation.chat.reasoning.body", toolRows);
         const modeCommand = (id) => async (value) => {
           const r = await ctx.remote.commands.execute(
             id,
@@ -1040,6 +1537,30 @@ window.__ModuleLoader__.load({
         // Keep DSH's audit trail intact. These rows describe its own prompt,
         // which an external preset never forwards to the ACP process.
         const slot = "conversation.chat.node";
+        ctx.slots.inject(slot, () =>
+          ctx.slots.register(
+            {
+              name: slot,
+              key: "ade-history-status",
+              locale: "dsh-ade.settings",
+            },
+            HistoryStatus,
+          ),
+        );
+        if (Button)
+          ctx.slots.inject(slot, () =>
+            ctx.slots.register(
+              { name: slot, key: "ade-earlier", locale: "chat" },
+              Earlier,
+            ),
+          );
+        if (canCopy)
+          ctx.slots.inject(slot, () =>
+            ctx.slots.register(
+              { name: slot, key: "ade-copy", locale: "chat" },
+              ReplayCopy,
+            ),
+          );
         for (const key of ["context", "system-prompt"]) {
           ctx.slots.inject(slot, () => {
             // The chat plugin can register its keyed views after this plugin.

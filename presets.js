@@ -28,7 +28,10 @@ export async function installPresets(ctx, providers, ids) {
           id,
           name: providers[id].name,
           order: 100 + names.indexOf(id),
-          description: "Run this session with " + providers[id].name + ".",
+          description:
+            id === "ade-cursor"
+              ? "Cursor CLI runs this session with its own tools and permissions."
+              : "Run this session with " + providers[id].name + ".",
           plugins: [],
         }),
       );

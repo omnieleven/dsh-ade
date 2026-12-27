@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkpointFor, unseen, installRefresh } from "../refresh.js";
-import { position } from "../timeline.js";
+import {
+  checkpointFor,
+  unseen,
+  installRefresh,
+  completed,
+  replayRanges,
+} from "../refresh.js";
+import { position, replaySession } from "../timeline.js";
 import { PeerPool, providers } from "../acp.js";
 import { resolve } from "node:path";
 const row = { user: "Hello", assistant: "Hi there" };
@@ -18,6 +24,56 @@ test("automatic replay excludes old, incomplete and ambiguous content", () => {
   ]);
   assert.deepEqual(unseen([row, row, next], position(row)), []);
   assert.deepEqual(unseen([next], position(row)), []);
+});
+test("linked activity is a view-only summary and leaves answer positions unchanged", async () => {
+  const peer = {
+    async open() {
+      const send = (sessionUpdate, text, messageId) =>
+        this.onUpdate({
+          sessionUpdate,
+          messageId,
+          content: { type: "text", text },
+        });
+      send("user_message_chunk", "Hello");
+      send("agent_thought_chunk", "Inspect the package.\n\n");
+      send("agent_message_chunk", "Checking now", "progress");
+      this.onUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "private-id",
+        status: "pending",
+        title: "Read manifest",
+        rawInput: { key: "private-argument" },
+      });
+      this.onUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "private-id",
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "private-result" },
+          },
+        ],
+      });
+      send("agent_message_chunk", "Hi there", "final");
+      send("user_message_chunk", "Follow up");
+      send("agent_message_chunk", "Done");
+    },
+  };
+  const normal = await replaySession(peer, "linked");
+  const shown = await replaySession(peer, "linked", { presentation: true });
+  assert.deepEqual(shown.map(position), normal.map(position));
+  assert.equal(shown[0].assistant, "Hi there");
+  assert.match(
+    shown[0].reasoning,
+    /Inspect the package.*Checking now.*Read manifest.*completed/s,
+  );
+  assert.equal(shown[1].reasoning, undefined);
+  assert.doesNotMatch(JSON.stringify(shown), /private-/);
+  assert.doesNotMatch(
+    JSON.stringify(normal),
+    /Inspect the package|Checking now|Read manifest/,
+  );
 });
 test("old bindings can match the last completed text exchange", () => {
   const events = [
@@ -84,8 +140,71 @@ test("busy agents skip refresh and foreground prompts preempt background reads",
   assert.equal(pool.peers.size, 0);
 });
 
+test("history is visible before slow ACP close and briefly survives disposal without writing text", async (t) => {
+  const original = providers[binding.provider];
+  providers[binding.provider] = {
+    command: resolve("test/fake.mjs"),
+    env: { ADE_TEST_SLOW_CLOSE: "1" },
+  };
+  t.after(() => {
+    providers[binding.provider] = original;
+  });
+  const events = [
+    { type: "plugin:dsh-ade/bound", data: { ...binding, linked: true } },
+  ];
+  const agent = {
+    status: "idle",
+    id: binding.owner,
+    model: { current: () => binding },
+    session: { header: { cwd: binding.cwd }, snapshotEvents: () => events },
+  };
+  let handler,
+    projection,
+    dispose,
+    stopSessions,
+    enabled = true;
+  const stop = await installRefresh(
+    {
+      commands: { register: (def) => (handler = def.handler) },
+      sessionProjections: { register: (def) => (projection = def) },
+      agents: { get: () => agent },
+      on: (name, fn) => {
+        if (name === "agent/disposed") dispose = fn;
+        if (name === "workspace/session-stop") stopSessions = fn;
+      },
+      effect: (fn) => t.after(fn()),
+    },
+    {
+      pool: new PeerPool(),
+      active: new Set(),
+      delegated: new Set(),
+      isAde: () => enabled,
+      record: (_, type, data) => events.push({ type, data }),
+    },
+  );
+  const view = () =>
+    projection.wire.view(
+      events.reduce(projection.apply, projection.init({ id: agent.id })),
+    );
+  const commandId = "first";
+  const start = performance.now();
+  await handler({ agent, commandId, signal: AbortSignal.timeout(4000) });
+  assert(performance.now() - start < 1400, "session/close blocked the view");
+  assert.equal(view().history.first[0].assistant, "Hi there");
+  dispose({ agent });
+  assert.equal(view().history.first[0].assistant, "Hi there");
+  assert.doesNotMatch(JSON.stringify(events), /Hi there/);
+  enabled = false;
+  assert.equal(view().history, undefined);
+  enabled = true;
+  await stopSessions({ sessionId: "other" });
+  assert.equal(view().history.first[0].assistant, "Hi there");
+  await stopSessions({ sessionIds: ["parent", agent.id] });
+  assert.equal(view().history, undefined);
+  await stop(JSON.stringify([binding.provider, binding.id]));
+});
+
 test("linked history ignores the synthetic load turn and rehydrates only verified ranges", async () => {
-  const { replayRanges } = await import("../refresh.js");
   const linked = { ...binding, linked: true };
   const events = [
     { type: "turn/start" },
@@ -129,4 +248,18 @@ test("linked history ignores the synthetic load turn and rehydrates only verifie
     [],
   );
   assert.doesNotMatch(JSON.stringify(events), /external reply|new message/);
+});
+
+test("native context and cancelled requests do not hide later replies", () => {
+  const gap = { user: "context", assistant: "" };
+  const end = { user: "second", assistant: "reply" };
+  const rows = [gap, row, gap, end, { user: "in progress" }];
+  assert.deepEqual(completed(rows), [row, end]);
+  assert.deepEqual(unseen(rows, position(row)), [end]);
+  const data = { ...binding, range: true, commandId: "page", ...position(end) };
+  assert.deepEqual(
+    replayRanges([{ type: "plugin:dsh-ade/position", data }], binding, rows)
+      .page,
+    [row, end],
+  );
 });

@@ -10,6 +10,27 @@ const { default: z } = await import(
   ).href
 );
 export const Config = z.object({
+  historyAccess: z
+    .union(["mentions", "workspace", "all"])
+    .default("mentions")
+    .volatile()
+    .description(
+      "Access to other conversations through the read-only history tool.",
+    ),
+  autoDiscover: z
+    .boolean()
+    .default(false)
+    .volatile()
+    .description(
+      "Automatically link sessions from enabled agents across local projects.",
+    ),
+  searchLinked: z
+    .boolean()
+    .default(false)
+    .volatile()
+    .description(
+      "Search user messages and replies in supported local agent histories linked to this profile.",
+    ),
   forkContext: z
     .boolean()
     .default(true)

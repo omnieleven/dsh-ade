@@ -1,6 +1,51 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
 import readline from "node:readline";
+import { spawn } from "node:child_process";
+let bridge, directories;
+async function inspect(args) {
+  const child = spawn(bridge.command, bridge.args, {
+    env: {
+      ...process.env,
+      ...Object.fromEntries(bridge.env.map((e) => [e.name, e.value])),
+    },
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  try {
+    const lines = readline
+      .createInterface({ input: child.stdout })
+      [Symbol.asyncIterator]();
+    async function rpc(method, params, id = 1) {
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", method, params, id }) + "\n",
+      );
+      if (id) return JSON.parse((await lines.next()).value).result;
+    }
+    await rpc("initialize", { protocolVersion: "2025-06-18" });
+    await rpc("notifications/initialized", {}, null);
+    const { tools } = await rpc("tools/list", {}, 2);
+    if (!tools.some((t) => t.name === "ade_history")) return false;
+    const result = await rpc(
+      "tools/call",
+      { name: "ade_history", arguments: args },
+      3,
+    );
+    if (result.isError) return false;
+    if (args.action === "read")
+      return result.content[0].text.includes("Focused answer");
+    const { items } = JSON.parse(result.content[0].text);
+    return (
+      items.length === 1 &&
+      items[0].title === "Updated design notes" &&
+      items[0].sessionId &&
+      items[0].sessionId !== "title-check" &&
+      items[0].snippet.includes("Fjord671")
+    );
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+}
 const send = (x) => console.log(JSON.stringify({ jsonrpc: "2.0", ...x }));
 const menu = {
   configOptions: [
@@ -83,6 +128,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       method: "session/update",
       params: { sessionId: p.sessionId, update },
     });
+  if (["session/new", "session/load"].includes(method)) {
+    bridge = p.mcpServers?.find((s) => s.name === "dsh-ade");
+    directories = p.additionalDirectories;
+  }
   switch (method) {
     case "initialize":
       reply({
@@ -90,14 +139,61 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { embeddedContext: true, image: true },
-          sessionCapabilities: { list: {} },
+          sessionCapabilities: {
+            list: {},
+            ...(process.env.ADE_TEST_ROOTS
+              ? { additionalDirectories: {} }
+              : {}),
+            ...(process.env.ADE_TEST_SLOW_CLOSE ? { close: {} } : {}),
+          },
         },
       });
       break;
     case "session/new":
       reply({ ...menu, sessionId: "fixture-" + process.pid });
       break;
+    case "session/close":
+      if (process.env.ADE_TEST_SLOW_CLOSE)
+        await new Promise((resolve) => setTimeout(resolve, 1600));
+      reply({});
+      break;
     case "session/load":
+      if (p.sessionId === "linked-chat") {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        const chunk = (role, text) =>
+          update({
+            sessionUpdate: role + "_message_chunk",
+            content: { type: "text", text },
+          });
+        for (let i = 0; i < 42; i++) {
+          chunk("user", "Earlier question " + i);
+          chunk("agent", "Earlier reply " + i);
+        }
+        chunk("user", "Which release is ready?");
+        chunk(
+          "agent",
+          "## Release report\n\n**Stable** and [documented](https://example.com).\n\n| Version | Status |\n| --- | --- |\n| 2.0 | Ready |",
+        );
+        chunk("user", "Show the command.");
+        update({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Check the package scripts." },
+        });
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Inspect scripts",
+          kind: "read",
+          status: "pending",
+        });
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "read",
+          status: "completed",
+          rawOutput: "private output",
+        });
+        chunk("agent", "Run the tests\n\n```sh\nnpm test\n```");
+      }
       if (p.sessionId === "live") {
         for (const [role, text] of [
           ["user", "Hello"],
@@ -133,6 +229,41 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       reply(menu);
       break;
     case "session/list":
+      if (
+        !p.cwd &&
+        process.env.ADE_TEST_TITLES &&
+        process.env.ADE_TEST_LINK_CWD
+      ) {
+        const renamed = existsSync(
+          process.env.CODEX_HOME + "/session_index.jsonl",
+        );
+        reply({
+          sessions: [
+            {
+              sessionId: "title-check",
+              cwd: process.env.ADE_TEST_LINK_CWD,
+              title: renamed ? "Updated design notes" : "Original design notes",
+            },
+          ],
+        });
+        break;
+      }
+      if (!p.cwd) {
+        reply({
+          sessions:
+            process.env.ADE_TEST_LINK_CWD &&
+            process.argv[1].endsWith("/grok.mjs")
+              ? [
+                  {
+                    sessionId: "linked-chat",
+                    cwd: process.env.ADE_TEST_LINK_CWD,
+                    title: "Linked release notes",
+                  },
+                ]
+              : [],
+        });
+        break;
+      }
       reply({
         sessions: [
           { sessionId: "past", cwd: p.cwd, title: "Example" },
@@ -190,6 +321,42 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       }
       if (p.prompt.length !== 1 || p.prompt[0].type !== "text")
         throw Error("expected a single ordered text message");
+      if (p.prompt[0].text.includes("Inspect @Replay")) {
+        const text = p.prompt[0].text;
+        const [{ sessionId }] = JSON.parse(
+          text
+            .split("<referenced-sessions>")[1]
+            .split("</referenced-sessions>")[0],
+        );
+        const ok =
+          !text.includes("Focused answer") &&
+          text.includes("ade_history") &&
+          (await inspect({ action: "read", sessionId })) &&
+          text.includes("<referenced-sessions>") &&
+          !text.includes("runtime-context") &&
+          text.endsWith("Inspect @Replay");
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: ok ? "EXPLICIT REFERENCE RECEIVED" : "BAD REFERENCE",
+          },
+        });
+        reply({ stopReason: "end_turn" });
+        break;
+      }
+      if (p.prompt[0].text === "recallkeyword") {
+        const ok = await inspect({ action: "search", query: "fjord671" });
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: ok ? "LINKED SEARCH READY" : "BAD LINKED SEARCH",
+          },
+        });
+        reply({ stopReason: "end_turn" });
+        break;
+      }
       if (p.prompt[0].text === "wait") break;
       if (["ask", "deny"].includes(p.prompt[0].text)) {
         update({
@@ -225,7 +392,18 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         sessionUpdate: "tool_call",
         toolCallId: "t1",
         title: "Read fixture",
+        status: "pending",
+      });
+      update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t1",
         status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "optional tool preview" },
+          },
+        ],
       });
       update({
         sessionUpdate: "agent_message_chunk",
@@ -240,7 +418,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
             " " +
             menu.configOptions[1].currentValue +
             " " +
-            (menu.modes?.currentModeId ?? menu.configOptions[2].currentValue),
+            (menu.modes?.currentModeId ?? menu.configOptions[2].currentValue) +
+            (p.prompt[0].text === "modelcheck" ? " Quartz482" : "") +
+            (p.prompt[0].text === "delegatecheck" &&
+            directories?.length === 1 &&
+            directories[0].endsWith("/example-project")
+              ? " MULTI_DIRECTORY_OK"
+              : ""),
         },
       });
       reply({ stopReason: "end_turn" });

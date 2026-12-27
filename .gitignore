@@ -1,6 +1,8 @@
 .inspect/
 node_modules/
 .lab/
+/.dsh/
+/.npmrc
 *.tgz
 .catalog.json
 .adapter-path
@@ -14,4 +16,5 @@ node_modules/
 *.key
 providers.json
 catalog.json
+history.json
 release/

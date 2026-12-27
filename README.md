@@ -4,11 +4,13 @@
 
 Run **Codex, Claude Code and other local ACP agents** in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Pick an agent when you start a conversation. Its own runtime handles the work, while DSH shows the transcript, progress and approval requests.
 
+Type `@@` to find and reference earlier DSH sessions and linked agent conversations.
+
 ![Choose an agent for a new conversation](docs/picker-preview.png)
 
 ## Install
 
-DSH accepts this plugin from **0.3.0-rc.1** through the **0.3.x** series. We tested 0.3.0-rc.1, rc.2 and rc.3 on macOS.
+DSH ADE **0.20.1** supports **DSH 0.3.x and 0.4.x**, starting with 0.3.0-rc.1. You can update ADE before upgrading DSH. See the [0.4 upgrade notes](docs/guide.md#upgrading-to-dsh-04) if you need to roll back.
 
 1. Install and sign in to an agent with [ACP](https://agentclientprotocol.com/) support. Some agents require a separate adapter, such as [`codex-acp`](https://www.npmjs.com/package/@agentclientprotocol/codex-acp) or [`claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp). A CLI alone may not provide ACP.
 2. Quit DeepSeek Harness completely, run the following command in your terminal and reopen the app.
@@ -28,6 +30,13 @@ Open **Plugins → DSH ADE** to check which agents are enabled. Start a conversa
 To continue an existing agent conversation, open the same project, choose the agent in a new session and click **Resume**. ADE reads earlier exchanges from the agent on demand. DSH saves the link, title, replay positions and new turns made through DSH.
 
 Use **View options → Agent / mode** to filter the sidebar. Hover over any conversation to see its mode.
+
+Two optional settings in **Plugins → DSH ADE** help you find existing work. Both are off by default.
+
+- **Discover existing sessions** links conversations reported by enabled agents across local projects. DSH can then show their titles and project paths.
+- **Search linked conversations** adds questions and replies from [supported linked histories](docs/guide.md#search-linked-conversations) to DSH's sidebar search. It also works for manually resumed sessions.
+
+**History access** controls which sessions agents can search and read through ADE. By default they can only access the sessions you mention in the current turn.
 
 ![Filter conversations by agent or mode](docs/filter-preview.png)
 

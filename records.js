@@ -16,6 +16,14 @@ export async function hostWriter() {
     throw Error("DSH plugin records are unavailable");
   return appendPluginRecord;
 }
+
+// Compare against the same sanitized and UTF-8 limited title DSH will store.
+export async function hostTitleNormalizer() {
+  const entry = createRequire(process.argv[1]).resolve(
+    "@deepseek-ai/dsh-session-title",
+  );
+  return (await import(pathToFileURL(entry).href)).normalizeSessionTitle;
+}
 // Full access seeds "never" for DSH tools before the agent is selected.
 // Only adapt that initial policy. Respect later explicit session decisions.
 export function inheritedFullAccess(events) {

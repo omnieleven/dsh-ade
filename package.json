@@ -1,11 +1,11 @@
 {
   "name": "dsh-ade",
-  "version": "0.17.5",
+  "version": "0.20.1",
   "type": "module",
   "main": "./host.js",
   "engines": {
     "node": ">=24.9.0",
-    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.1 <0.5.0-0"
   },
   "dsh": {
     "bundle": {
@@ -23,16 +23,16 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node --import ./test/isolate.mjs --test test/*.test.js",
     "update:registry": "node scripts/update-registry.js",
     "doctor": "node scripts/doctor.js",
     "catalog": "node scripts/catalog.js",
     "web": "sh scripts/web.sh",
-    "test:web": "node test/web.mjs",
-    "import:paseo": "node scripts/import-paseo.js"
+    "test:web": "node test/web.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.4.0",
+    "unicode-case-folding": "2.1.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
@@ -70,16 +70,25 @@
     "scripts/doctor.js",
     "client.js",
     "records.js",
-    "scripts/repair.js",
+    "search.js",
+    "search-sources.js",
+    "search-worker.js",
+    "discovery.js",
     "host.js",
     "handoff.js",
     "timeline.js",
+    "workspace.js",
     "refresh.js",
-    "locale",
+    "references.js",
+    "history-bridge.js",
+    "history-stdio.mjs",
+    "locale/en.json",
+    "locale/zh.json",
     "icon.svg",
     "DESIGN.md",
     "README.zh.md",
-    "docs/DETAIL*.md",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
     "docs/picker-preview.png",
     "docs/filter-preview.png",
     "docs/settings-preview.png",

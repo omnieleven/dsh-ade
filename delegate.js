@@ -1,10 +1,15 @@
 import { linkType } from "./records.js";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { providers } from "./acp.js";
+import { delegationLocation } from "./workspace.js";
 
 // Parent-side links survive a restart. A caller cannot supply an arbitrary
 // session id and ask the tool to read or continue another user's conversation.
 export function delegation(ctx, record, ids = Object.keys(providers)) {
+  // "provider" is only used for new tasks. Follow-ups use the saved link.
+  const starters = () =>
+    ids.includes("ade-grok") ? ids.filter((id) => id !== "ade-cursor") : ids;
   return {
     name: "ade_session",
     host: "independent",
@@ -16,7 +21,12 @@ export function delegation(ctx, record, ids = Object.keys(providers)) {
       required: ["action"],
       properties: {
         action: { type: "string", enum: ["start", "read", "send", "list"] },
-        provider: { type: "string", enum: ids },
+        provider: {
+          type: "string",
+          get enum() {
+            return starters();
+          },
+        },
         sessionId: { type: "string" },
         prompt: { type: "string" },
       },
@@ -42,13 +52,24 @@ export function delegation(ctx, record, ids = Object.keys(providers)) {
         .map((e) => e.data);
       if (args.action === "list") return JSON.stringify(links);
       const start = args.action === "start";
-      const link = links.find((l) => l.sessionId === args.sessionId);
+      const link = start
+        ? undefined
+        : links.find((l) => l.sessionId === args.sessionId);
       const provider = start ? args.provider : link?.provider;
-      if (!ids.includes(provider))
+      if (!(start ? starters() : ids).includes(provider))
         throw Error("Unknown agent or unlinked session");
       if (!["read", "send", "start"].includes(args.action))
         throw Error("Unknown action");
       const api = ctx.sessionController;
+      const resolve = async (id) => {
+        const { agent, error } = await api.resolveAgent(id);
+        if (error) throw error;
+        return agent;
+      };
+      const existing = link && (await resolve(link.sessionId));
+      const location = (id, session) =>
+        delegationLocation(ctx.get?.("workspaceRegistry"), id, cwd, session);
+      let approved;
       if (args.action !== "read") {
         if (
           typeof args.prompt !== "string" ||
@@ -56,17 +77,30 @@ export function delegation(ctx, record, ids = Object.keys(providers)) {
           /^ade (load|history|models|sync)\b/.test(args.prompt)
         )
           throw Error("Expected a task description");
+        const proposal = () =>
+          location(link?.sessionId ?? agent.id, existing?.session);
+        approved = proposal();
         const decision = await ctx.approval.request({
           agent,
           signal,
           toolName: "ade_session",
-          reason: providers[provider].name + " · " + cwd + "\n" + args.prompt,
+          reason:
+            providers[provider].name +
+            " · " +
+            approved.folders.join("\n") +
+            "\n" +
+            args.prompt,
         });
         if (decision !== "allowed-once") throw Error("Delegation not approved");
+        if (!isDeepStrictEqual(proposal(), approved))
+          throw Error("Workspace folders changed during approval. Ask again.");
       }
       signal.throwIfAborted();
       const { sessionId } = start
-        ? await api.create({ cwd, agentPreset: provider })
+        ? await api.create({
+            ...approved.request,
+            agentPreset: provider,
+          })
         : link;
       if (start)
         record(agent.session, linkType, {
@@ -74,8 +108,15 @@ export function delegation(ctx, record, ids = Object.keys(providers)) {
           provider,
           sessionId,
         });
-      const { agent: target, error } = await api.resolveAgent(sessionId);
-      if (error) throw error;
+      const target = existing ?? (await resolve(sessionId));
+      if (
+        start &&
+        !isDeepStrictEqual(
+          location(sessionId, target.session).folders,
+          approved.folders,
+        )
+      )
+        throw Error("Workspace folders changed during creation. Ask again.");
       if (start) target.model?.select({ provider, model: "auto" });
       if (
         target.session.header.cwd !== cwd ||

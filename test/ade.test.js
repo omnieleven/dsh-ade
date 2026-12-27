@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { discoverProviders, loadProviders, providers } from "../providers.js";
 import { promptBlocks, runTurn } from "../index.js";
-import { matchesDispatch, imOutput } from "../im.js";
+import { matchesDispatch, outputFor, installIM } from "../im.js";
 import { inheritedFullAccess, installUsage } from "../records.js";
 
 test("discovery only inspects adapter files and respects explicit and disabled entries", (t) => {
@@ -92,6 +92,7 @@ const session = {
   output: "dsh-ade",
 };
 test("official IM sends only the completed answer to the writable triggering chat", async () => {
+  const imOutput = outputFor();
   const sent = [];
   const turn = {
     session,
@@ -124,6 +125,116 @@ test("official IM sends only the completed answer to the writable triggering cha
   );
   assert(!matchesDispatch(session, "ade-other"));
 });
+test("0.4 IM checks the live source before delivery, before ACP and again before output", async () => {
+  const chat = {
+    key: "bot|room",
+    source: "direct",
+    bot: "bot",
+    ref: { id: "room" },
+  };
+  const source = {
+    writable: true,
+    bot: "bot",
+    chats: ["room"],
+    dispatch: { ...session.composition, output: "dsh-ade" },
+  };
+  const next = () => ({ kind: "handled" });
+  const current = {
+    key: "im:dispatcher:direct",
+    owner: "dispatcher",
+    chat: chat.key,
+    composition: session.composition,
+    output: "dsh-ade",
+  };
+  let incoming,
+    renderer,
+    trigger = { chat },
+    resolved = chat;
+  const im = {
+    sessions: {
+      get: (id) => (id === "hosted" ? current : undefined),
+      trigger: () => trigger,
+    },
+    outputs: {
+      register: (r) => {
+        renderer = r;
+        return () => {};
+      },
+    },
+    sources: { get: (id) => (id === chat.source ? source : undefined) },
+    resolveChat: async (args) => {
+      assert.equal(args.kind, "output");
+      assert.equal(args.purpose, "output");
+      return resolved;
+    },
+  };
+  const routing = installIM({
+    inject: (_, run) =>
+      run({
+        im,
+        effect: (fn) => fn(),
+        on: (key, fn) => {
+          assert.equal(key, "im/message");
+          incoming = fn;
+        },
+      }),
+  });
+  assert.equal(await routing.relay("local", provider), false);
+  assert.equal(await routing.relay("hosted", provider), true);
+  assert.equal(
+    (await incoming({ source, message: trigger }, next)).kind,
+    "handled",
+  );
+  const turn = {
+    session: current,
+    trigger,
+    status: "done",
+    segments: [
+      { kind: "reasoning", text: "internal" },
+      { kind: "text", text: "answer" },
+    ],
+  };
+  const sent = [];
+  const reply = () =>
+    renderer
+      .begin(turn, { chat: chat.key, send: (text) => sent.push(text) })
+      .end(turn);
+  await reply();
+  for (const change of [
+    { writable: false },
+    { bot: "*" },
+    { chats: [] },
+    { chats: ["room", "group"] },
+  ]) {
+    const rule = { ...source, ...change };
+    assert.equal(
+      (await incoming({ source: rule, message: trigger }, next)).kind,
+      "ignored",
+    );
+  }
+  trigger = {
+    chat: {
+      ...chat,
+      key: "bot|thread",
+      ref: { type: "thread", id: "thread", parent: { id: "room" } },
+    },
+  };
+  assert.equal(
+    (await incoming({ source, message: trigger }, next)).kind,
+    "ignored",
+  );
+  await assert.rejects(routing.relay("hosted", provider), /dedicated/);
+  trigger = turn.trigger;
+  resolved = { key: "bot|other" };
+  await assert.rejects(routing.relay("hosted", provider), /dedicated/);
+  await reply();
+  resolved = chat;
+  source.writable = false;
+  await assert.rejects(routing.relay("hosted", provider), /dedicated/);
+  await reply();
+  assert.deepEqual(sent, ["answer"]);
+});
+
 test("official IM relay requires opt-in and cannot execute local ADE commands", async () => {
   providers[provider] = { command: resolve("test/fake.mjs"), name: "Fake" };
   const events = [
